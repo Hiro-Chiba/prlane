@@ -30,6 +30,7 @@ pub const LABELS: Labels = Labels {
     minutes: |n| format!("{n}分"),
     hours: |n| format!("{n}時間"),
     days: |n| format!("{n}日"),
+    ago: |age| format!("{age}前"),
 
     person: |name| format!("{name}さん"),
     and_others: |first, n| format!("{first} 他{n}"),
@@ -111,7 +112,7 @@ pub const LABELS: Labels = Labels {
     },
 
     footer: &[
-        ("jk", "スクロール"),
+        ("jk", "選択"),
         ("hl", "レーン"),
         ("enter", "詳細"),
         ("o", "開く"),
@@ -145,12 +146,13 @@ pub const LABELS: Labels = Labels {
     detail_checks: "失敗したCI",
     detail_threads: "未返信の指摘",
     detail_followups: "後続対応",
-    detail_hold: "保留",
     review_approved: "承認済み",
     review_changes: "変更依頼",
     review_pending: "依頼中",
     bot: "bot",
     detail_footer: &[("jk", "スクロール"), ("o", "開く"), ("esc", "戻る")],
+    detail_done: ("d", "後続対応を完了にする"),
+    detail_undo: ("d", "後続対応を未完了に戻す"),
 
     repos_title: "除外するリポジトリ",
     repos_empty: "まだリポジトリがありません",
@@ -168,6 +170,7 @@ pub const LABELS: Labels = Labels {
     followup_done: |pr| format!("{pr} の後続対応を完了にしました"),
     followup_undone: |pr| format!("{pr} の後続対応を未完了に戻しました"),
     no_followups: "このPRに後続対応はありません",
+    done: "完了",
     cannot_open: |url| format!("ブラウザを開けません: {url}"),
     cannot_save: |why| format!("保存できません: {why}"),
     refreshing: "更新しています",

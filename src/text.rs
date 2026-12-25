@@ -81,38 +81,73 @@ pub fn fit(s: &str, max: usize, ascii: bool) -> String {
     out
 }
 
-/// Breaks lines by width. Japanese has no spaces between words, so any character can end a line.
+/// Breaks lines by width. Japanese has no spaces between words, so any character can end a
+/// line, but a word or name in Latin letters stays whole where it can.
 pub fn wrap(s: &str, max: usize) -> Vec<String> {
     let max = max.max(2);
-    let mut lines = vec![String::new()];
-    let mut used = 0;
+    let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut lines = Vec::new();
+    let mut line = String::new();
     for c in s.chars() {
-        let w = c.width().unwrap_or(0);
-        if used + w > max {
-            lines.push(String::new());
-            used = 0;
+        if width(&line) + c.width().unwrap_or(0) > max {
+            let kept = line.trim_end_matches(in_word).len();
+            let word = if in_word(c) && kept > 0 {
+                line.split_off(kept)
+            } else {
+                String::new()
+            };
+            lines.push(std::mem::replace(&mut line, word));
+            if c == ' ' {
+                continue;
+            }
         }
-        used += w;
-        lines.last_mut().expect("starts with one line").push(c);
+        line.push(c);
     }
+    lines.push(line);
     lines
 }
 
-/// Cuts out a part that keeps the place at `around` visible.
+/// Cuts out a part that keeps the place at `around` visible. Begins and ends with a sentence
+/// where one is near.
 pub fn excerpt(s: &str, around: Option<usize>, max_chars: usize) -> String {
-    let total = s.chars().count();
+    let chars: Vec<char> = s.chars().collect();
+    let total = chars.len();
     if total <= max_chars {
         return s.to_owned();
     }
-    let start = around
-        .unwrap_or(0)
-        .saturating_sub(max_chars / 3)
-        .min(total - max_chars);
-    let mut out: String = s.chars().skip(start).take(max_chars).collect();
-    if start > 0 {
+    let at = around.unwrap_or(0);
+    let begins = |i: usize| {
+        let before = chars[..i].iter().rev().find(|c| **c != ' ');
+        let spaced = chars[i - 1] == ' ';
+        chars[i] != ' '
+            && before.is_some_and(|c| {
+                matches!(c, '。' | '！' | '？') || spaced && matches!(c, '.' | '!' | '?')
+            })
+    };
+    let earliest = at.saturating_sub(max_chars / 3).min(total - max_chars);
+    let start = if earliest == 0 {
+        0
+    } else {
+        (earliest..=at.min(total - 1))
+            .find(|&i| begins(i))
+            .unwrap_or(earliest)
+    };
+    let latest = (start + max_chars).min(total);
+    let end = if latest == total {
+        total
+    } else {
+        // A sentence that would leave less than half is not near.
+        (start.max(at) + 1..=latest)
+            .rev()
+            .find(|&i| i >= start + max_chars / 2 && begins(i))
+            .unwrap_or(latest)
+    };
+    let mut out: String = chars[start..end].iter().collect();
+    if start > 0 && !begins(start) {
         out.insert(0, '…');
     }
-    if start + max_chars < total {
+    if end < total {
+        out.truncate(out.trim_end().len());
         out.push('…');
     }
     out
@@ -224,6 +259,38 @@ mod tests {
         let s = format!("{}ここは別PRで{}", "あ".repeat(100), "い".repeat(100));
         assert!(excerpt(&s, Some(103), 30).contains("別PR"));
         assert_eq!(excerpt("短い", None, 30), "短い");
+    }
+
+    #[test]
+    fn excerpt_begins_and_ends_with_a_sentence() {
+        let s = "Thanks a lot for this. The name can change in a separate PR. It is used twice. \
+                 Everything else here looks good to me and can go in";
+        let at = s.find("separate").unwrap();
+        assert_eq!(
+            excerpt(s, Some(at), 80),
+            "The name can change in a separate PR. It is used twice.…"
+        );
+        assert_eq!(
+            excerpt(s, None, 70),
+            "Thanks a lot for this. The name can change in a separate PR.…"
+        );
+        let s = format!(
+            "{}。型は別PRで直します。{}",
+            "あ".repeat(60),
+            "い".repeat(60)
+        );
+        assert!(excerpt(&s, Some(63), 40).starts_with("型は別PRで"));
+    }
+
+    #[test]
+    fn wrap_keeps_words_whole() {
+        assert_eq!(
+            wrap("型から is_enabled を外す", 14),
+            ["型から ", "is_enabled を", "外す"]
+        );
+        assert_eq!(wrap("one two", 3), ["one", "two"]);
+        assert_eq!(wrap("abcdefgh", 3), ["abc", "def", "gh"]);
+        assert_eq!(wrap("", 5), [""]);
     }
 
     #[test]

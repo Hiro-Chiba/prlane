@@ -35,6 +35,7 @@ pub const LABELS: Labels = Labels {
     minutes: |n| format!("{n}m"),
     hours: |n| format!("{n}h"),
     days: |n| format!("{n}d"),
+    ago: |age| format!("{age} ago"),
 
     person: str::to_owned,
     and_others: |first, n| format!("{first} +{n}"),
@@ -110,7 +111,7 @@ pub const LABELS: Labels = Labels {
     },
 
     footer: &[
-        ("jk", "scroll"),
+        ("jk", "choose"),
         ("hl", "lane"),
         ("enter", "details"),
         ("o", "open"),
@@ -144,12 +145,13 @@ pub const LABELS: Labels = Labels {
     detail_checks: "Failed checks",
     detail_threads: "Comments to answer",
     detail_followups: "Follow-ups",
-    detail_hold: "On hold",
     review_approved: "approved",
     review_changes: "changes requested",
     review_pending: "requested",
     bot: "bot",
     detail_footer: &[("jk", "scroll"), ("o", "open"), ("esc", "back")],
+    detail_done: ("d", "mark follow-ups done"),
+    detail_undo: ("d", "reopen follow-ups"),
 
     repos_title: "Repositories to exclude",
     repos_empty: "No repositories yet",
@@ -167,6 +169,7 @@ pub const LABELS: Labels = Labels {
     followup_done: |pr| format!("Marked the follow-ups of {pr} as done"),
     followup_undone: |pr| format!("Reopened the follow-ups of {pr}"),
     no_followups: "This pull request has no follow-ups",
+    done: "done",
     cannot_open: |url| format!("Cannot open the browser: {url}"),
     cannot_save: |why| format!("Cannot save: {why}"),
     refreshing: "Refreshing",

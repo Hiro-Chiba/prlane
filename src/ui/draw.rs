@@ -4,7 +4,7 @@
 use crate::classify::Column;
 use crate::config::Density;
 use crate::digest::{SEP, people, without_prefix};
-use crate::model::{Note, Pr};
+use crate::model::{Detail, Note, Pr};
 use crate::status::card_line;
 use crate::text::{self, Ts, fit, short_span, width, wrap};
 use crate::ui::app::{App, Hit, LIT_SECS, Mode};
@@ -31,6 +31,8 @@ const TWO_DOWN: u16 = 30;
 const TWO_DOWN_WIDE: u16 = 36;
 /// The longest error that fits in the corner, beside the time of the next try.
 const CORNER_ERROR: usize = 24;
+/// Longer lines are hard to follow back to their start.
+const READING_WIDTH: usize = 80;
 const BIG_NUMBER_HEIGHT: u16 = 22;
 
 struct Lines {
@@ -289,7 +291,9 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
     let (l, t, b) = (app.labels, app.theme, app.board.clone());
     let muted = t.fg(Tone::Muted);
     let g = if p.ascii { &ASCII } else { &FINE };
-    let flowing = app.focused && t.depth != Depth::None;
+    // Nothing moves beside a text that is being read.
+    let reading = !matches!(app.mode, Mode::Board | Mode::Hold { .. });
+    let flowing = app.focused && !reading && t.depth != Depth::None;
     app.number.aim(
         b.month_merged,
         !b.viewer.is_empty(),
@@ -582,17 +586,14 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
     app.hits.extend(hits);
 }
 
-/// How many cards are hidden above and below, and a bar on the frame that
-/// shows where the visible ones are.
-fn scroll_marks(
+/// A bar on the frame that shows where the visible part is.
+fn scroll_bar(
     p: &mut Pen,
     app: &App,
     r: Rect,
-    title: &str,
     tone: Tone,
     (above, below, room): (usize, usize, usize),
 ) {
-    let style = app.theme.fg(tone);
     let g = if p.ascii { &ASCII } else { &FINE };
     let track = usize::from(r.height.saturating_sub(2));
     if track > 1 {
@@ -616,6 +617,19 @@ fn scroll_marks(
             );
         }
     }
+}
+
+/// The bar, and how many cards are hidden above and below.
+fn scroll_marks(
+    p: &mut Pen,
+    app: &App,
+    r: Rect,
+    title: &str,
+    tone: Tone,
+    (above, below, room): (usize, usize, usize),
+) {
+    scroll_bar(p, app, r, tone, (above, below, room));
+    let style = app.theme.fg(tone);
     let l = app.labels;
     if above > 0 {
         let s = format!(" {} ", (l.more_above)(above));
@@ -664,7 +678,11 @@ fn card(p: &mut Pen, app: &App, pr: &Pr, r: Rect, moving: bool, tight: bool, now
         r.y,
         pr.repo_name(),
         text,
-        base.patch(t.fg(Tone::Muted)),
+        if lit {
+            base.patch(t.lit_muted())
+        } else {
+            t.fg(Tone::Muted)
+        },
     );
     if r.height > 1 {
         let style = if chosen { t.chosen() } else { base };
@@ -711,6 +729,7 @@ fn footer(p: &mut Pen, app: &App, area: Rect, now: Ts) {
     let l = app.labels;
     let key = app.theme.fg(Tone::Green);
     let muted = app.theme.fg(Tone::Muted);
+    let mut with_more;
     let keys = match &app.mode {
         Mode::Hold { text, .. } => {
             let mut x = area.x + p.put(area.x, y, l.hold_prompt, area.width, key) + 2;
@@ -719,7 +738,16 @@ fn footer(p: &mut Pen, app: &App, area: Rect, now: Ts) {
             p.keys(x, y, room, l.hold_footer, key);
             return;
         }
-        Mode::Detail { .. } => l.detail_footer,
+        Mode::Detail { id, .. } => {
+            with_more = l.detail_footer.to_vec();
+            let pr = app.find(id);
+            let count = |p: &Pr| p.detail.as_ref().map_or(0, |d| d.followups.len());
+            if let Some(pr) = pr.filter(|p| count(p) > 0) {
+                let open = view::open_followups(pr, &app.local) > 0;
+                with_more.push(if open { l.detail_done } else { l.detail_undo });
+            }
+            &with_more
+        }
         Mode::Repos { .. } => l.repos_footer,
         Mode::Help => &[],
         Mode::Board => l.footer,
@@ -754,6 +782,7 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
     let mut links: Vec<Option<String>> = Vec::new();
     let mut of = String::new();
     let mut top = 0;
+    let mut lane = "";
     let (title, tone) = match &app.mode {
         Mode::Help => {
             let w = l.help.iter().map(|(k, _)| width(k)).max().unwrap_or(0);
@@ -783,16 +812,33 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
         }
         Mode::Detail { id, top: scroll } => {
             let Some(pr) = app.find(id) else { return };
-            (lines, links) = detail(app, pr, inner.into(), now).into_iter().unzip();
+            let w = usize::from(inner).min(READING_WIDTH);
+            (lines, links) = detail(app, pr, w, now).into_iter().unzip();
             of.clone_from(id);
             let page = usize::from(r.height.saturating_sub(2));
             top = (*scroll).min(lines.len().saturating_sub(page));
             let tone = pr.column.map_or(Tone::Muted, |c| t.lane(c));
-            (format!("{} #{}", pr.repo, pr.number), tone)
+            lane = match pr.column {
+                // Not always today.
+                Some(Column::Merged) => l.merged,
+                Some(c) => l.columns[c.index()],
+                None => "",
+            };
+            // The number matters more than the owner.
+            let mut title = format!("{} #{}", pr.repo, pr.number);
+            if width(&title) + 4 > r.width.into() {
+                title = format!("{} #{}", pr.repo_name(), pr.number);
+            }
+            (title, tone)
         }
         _ => return,
     };
     p.frame(r, &title, t.fg(tone), true, 0);
+    // In words too, because the color alone does not reach everyone.
+    if !lane.is_empty() && width(&title) + width(lane) + 9 <= r.width.into() {
+        let name = format!(" {lane} ");
+        p.right(r.right() - 2, r.y, &[(&name, t.fg(tone))]);
+    }
     let rows: usize = r.height.saturating_sub(2).into();
     let mut hits = Vec::new();
     for (n, line) in lines.iter().skip(top).take(rows).enumerate() {
@@ -808,7 +854,16 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
     }
     let below = lines.len().saturating_sub(top + rows);
     if top + below > 0 {
-        scroll_marks(p, app, r, &title, tone, (top, below, rows));
+        if of.is_empty() {
+            scroll_marks(p, app, r, &title, tone, (top, below, rows));
+        } else {
+            // Its lines are not worth counting.
+            scroll_bar(p, app, r, tone, (top, below, rows));
+        }
+    }
+    // Keys pressed at the end must not have to be taken back.
+    if let Mode::Detail { top: at, .. } = &mut app.mode {
+        *at = top;
     }
     app.hits.extend(hits);
 }
@@ -826,10 +881,28 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
     for s in wrap(&pr.title, w) {
         out.push((vec![(s, plain.add_modifier(Modifier::BOLD))], None));
     }
-    out.push((vec![(pr.url.clone(), link)], Some(pr.url.clone())));
     out.push((vec![], None));
+    let reviewed = pr.detail.as_ref().is_some_and(|d| {
+        !(d.blockers.is_empty() && d.approvals.is_empty() && d.pending.is_empty())
+    });
+    let names = [
+        (l.detail_state, true),
+        (l.detail_reviewers, reviewed),
+        (l.detail_checks, !pr.failed_checks.is_empty()),
+        (l.detail_branch, true),
+    ];
+    let shown = names.iter().filter(|(_, shown)| *shown);
+    let indent = shown
+        .map(|(n, _)| width(n) + 2)
+        .max()
+        .unwrap_or(0)
+        .min(w / 2);
+    let ago = |at: Ts| match now - at {
+        age if age < text::MINUTE => l.now.to_owned(),
+        age if w < TWO_ACROSS.into() => text::span(age, l),
+        age => (l.ago)(&text::span(age, l)),
+    };
     let field = |out: &mut Vec<Linked>, name: &str, value: String, style: Style| {
-        let indent = 14.min(w / 2);
         for (n, s) in wrap(&value, w.saturating_sub(indent))
             .into_iter()
             .enumerate()
@@ -843,10 +916,8 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
     let tone = pr.column.map_or(Tone::Muted, |c| t.lane(c));
     let line = card_line(pr, &app.local, now, l).joined();
     field(&mut out, l.detail_state, line, t.fg(tone));
-    let arrow = if t.ascii { "->" } else { "→" };
-    let branch = format!("{} {arrow} {}", pr.branch, pr.base);
-    field(&mut out, l.detail_branch, branch, plain);
-    let Some(d) = &pr.detail else { return out };
+    let blank = Detail::default();
+    let d = pr.detail.as_ref().unwrap_or(&blank);
     let mut name = l.detail_reviewers;
     for (who, state) in [
         (&d.blockers, l.review_changes),
@@ -856,7 +927,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
         for w in who {
             let one = people(std::slice::from_ref(w), l);
             let age =
-                w.at.map(|at| format!("{SEP}{}", text::span(now - at, l)))
+                w.at.map(|at| format!("{SEP}{}", ago(at)))
                     .unwrap_or_default();
             field(&mut out, name, format!("{one}  {state}{age}"), plain);
             name = "";
@@ -867,15 +938,25 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
         field(&mut out, name, c.name.clone(), t.fg(Tone::Red));
         name = "";
     }
+    let arrow = if t.ascii { "->" } else { "→" };
+    let branch = format!("{} {arrow} {}", pr.branch, pr.base);
+    field(&mut out, l.detail_branch, branch, plain);
+    // Not in a color, because each color stands for a lane.
     let section = |out: &mut Vec<Linked>, title: &str| {
         out.push((vec![], None));
-        out.push((vec![(title.to_owned(), t.fg(Tone::Yellow))], None));
+        out.push((
+            vec![(title.to_owned(), plain.add_modifier(Modifier::BOLD))],
+            None,
+        ));
     };
     let notes: Vec<&Note> = d.threads.iter().chain(&d.comments).collect();
     if !notes.is_empty() {
         section(&mut out, l.detail_threads);
     }
-    for n in notes {
+    for (i, n) in notes.into_iter().enumerate() {
+        if i > 0 {
+            out.push((vec![], None));
+        }
         let mut head = n.author.clone();
         if n.bot {
             head = format!("{head} ({})", l.bot);
@@ -886,21 +967,30 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
                 None => format!("{head}  {path}"),
             };
         }
-        let head = format!("{head}{SEP}{}", text::span(now - n.at, l));
+        let head = format!("{head}{SEP}{}", ago(n.at));
         out.push((vec![(head, link)], Some(n.url.clone())));
         for s in wrap(&n.excerpt, w.saturating_sub(2)) {
             out.push((vec![(format!("  {s}"), plain)], Some(n.url.clone())));
         }
     }
     if !d.followups.is_empty() {
-        section(&mut out, l.detail_followups);
-        for f in &d.followups {
+        let mut title = (l.followups)(d.followups.len());
+        if view::open_followups(pr, &app.local) == 0 {
+            title = format!("{title}{SEP}{}", l.done);
+        }
+        section(&mut out, &title);
+        for (i, f) in d.followups.iter().enumerate() {
+            if i > 0 {
+                out.push((vec![], None));
+            }
             out.push((vec![(f.author.clone(), link)], Some(f.url.clone())));
             for s in wrap(&f.excerpt, w.saturating_sub(2)) {
                 out.push((vec![(format!("  {s}"), plain)], Some(f.url.clone())));
             }
         }
     }
+    out.push((vec![], None));
+    out.push((vec![(pr.url.clone(), link)], Some(pr.url.clone())));
     out
 }
 
@@ -962,7 +1052,7 @@ mod tests {
             "承認済み・CI成功",
             "3時間",
             "後続対応 1件",
-            "jk スクロール  hl レーン",
+            "jk 選択  hl レーン",
             "q 終了",
         ] {
             assert!(all.contains(want), "{want}\n{all}");
@@ -1486,6 +1576,76 @@ mod tests {
         let x = width(&s[y][..s[y].find("マージ可能").unwrap()]);
         a.mouse(at(CLICK, (x as u16, y as u16)), 0);
         assert_eq!(a.col, 2);
+    }
+
+    /// The detail of the card with this number.
+    fn open(a: &mut App, number: u32) {
+        let pr = a.board.prs.iter().find(|p| p.number == number).unwrap();
+        a.mode = Mode::Detail {
+            id: pr.id.clone(),
+            top: 0,
+        };
+    }
+
+    #[test]
+    fn detail_says_the_lane_and_what_comes_first() {
+        let now = text::now();
+        let mut a = app(now);
+        open(&mut a, 142);
+        let s = shot(&mut a, 80, 26, now, 0);
+        assert!(s.iter().any(|r| r.contains("#142") && r.contains("要対応")));
+        let row = |want: &str| s.iter().position(|r| r.contains(want)).unwrap();
+        let order = [
+            "│ 状態",
+            "│ レビュー",
+            "│ ブランチ",
+            "filter.ts:24",
+            "https://",
+        ]
+        .map(row);
+        assert!(order.is_sorted(), "{order:?}\n{}", s.join("\n"));
+        // The number stays where the owner does not fit.
+        let prs = &mut Arc::make_mut(&mut a.board).prs;
+        let pr = prs.iter_mut().find(|p| p.number == 142).unwrap();
+        pr.repo = "a-rather-long-owner/web-app".into();
+        let s = shot(&mut a, 24, 12, now, 0).join("\n");
+        assert!(s.contains(" web-app #142 "), "{s}");
+    }
+
+    #[test]
+    fn follow_ups_are_settled_where_they_are_read() {
+        let now = text::now();
+        let mut a = app(now);
+        open(&mut a, 12);
+        let s = shot(&mut a, 80, 26, now, 0).join("\n");
+        assert!(s.contains("d 後続対応を完了にする"), "{s}");
+        let key = |a: &mut App| a.key(KeyEvent::from(KeyCode::Char('d')), now);
+        let Some(Action::EditLocal(edit)) = key(&mut a) else {
+            panic!()
+        };
+        edit.apply(&mut a.local);
+        a.message = None;
+        let s = shot(&mut a, 80, 26, now, 0).join("\n");
+        assert!(s.contains("後続対応 1件 · 完了"), "{s}");
+        assert!(s.contains("d 後続対応を未完了に戻す"), "{s}");
+        open(&mut a, 142);
+        let s = shot(&mut a, 80, 26, now, 0).join("\n");
+        assert!(!s.contains("後続対応を"), "{s}");
+    }
+
+    #[test]
+    fn scrolling_stops_at_the_end_of_a_detail() {
+        let now = text::now();
+        let mut a = app(now);
+        open(&mut a, 142);
+        for _ in 0..50 {
+            a.key(KeyEvent::from(KeyCode::Char('j')), now);
+        }
+        let end = shot(&mut a, 80, 14, now, 0);
+        // Lines are not counted as if they were comments.
+        assert!(!end.join("\n").contains('↑'));
+        a.key(KeyEvent::from(KeyCode::Char('k')), now);
+        assert_ne!(shot(&mut a, 80, 14, now, 0), end);
     }
 
     /// In the sheet the address and each comment lead to their own place.
