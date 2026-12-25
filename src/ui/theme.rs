@@ -1,6 +1,7 @@
 //! Colors of the approved design, reduced to what the terminal can show.
 
 use crate::classify::Column;
+use crate::ui::number::Rgb;
 use ratatui::style::{Color, Modifier, Style};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +59,16 @@ impl Theme {
         Style::new()
             .fg(self.shade(r, g, b, index))
             .add_modifier(Modifier::BOLD)
+    }
+
+    /// Any color, as close as the terminal can show it.
+    pub fn rgb(self, (r, g, b): Rgb) -> Color {
+        let level = |v: u8| match v {
+            0..=47 => 0,
+            48..=114 => 1,
+            _ => (v - 35) / 40,
+        };
+        self.shade(r, g, b, 16 + 36 * level(r) + 6 * level(g) + level(b))
     }
 
     fn shade(self, r: u8, g: u8, b: u8, index: u8) -> Color {

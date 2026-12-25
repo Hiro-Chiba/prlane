@@ -100,7 +100,15 @@ fn command(l: &'static Labels) -> Command {
                 ),
         )
         .subcommand(Command::new("doctor").about(l.cli_doctor))
-        .subcommand(Command::new("demo").about(l.cli_demo))
+        .subcommand(
+            Command::new("demo").about(l.cli_demo).arg(
+                Arg::new("merged")
+                    .long("merged")
+                    .value_name("NUMBER")
+                    .value_parser(value_parser!(u32).range(..100_000))
+                    .help(l.cli_demo_merged),
+            ),
+        )
 }
 
 pub fn main() -> ExitCode {
@@ -118,7 +126,7 @@ pub fn main() -> ExitCode {
     let result = match m.subcommand() {
         Some(("status", a)) => return status(&paths, &cfg, a),
         Some(("config", a)) => config(&paths, cfg, a),
-        Some(("demo", _)) => ui::demo(cfg),
+        Some(("demo", a)) => ui::demo(cfg, a.get_one("merged").copied()),
         other => match cfg.host() {
             Err(e) => Err(e.message(l)),
             Ok(host) => match other {

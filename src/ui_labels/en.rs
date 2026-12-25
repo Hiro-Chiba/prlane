@@ -207,6 +207,7 @@ Exit codes:
     cli_config_ascii: "Draw with ASCII only",
     cli_config_lang: "Display language",
     cli_doctor: "Check the login and measure what the queries cost",
+    cli_demo_merged: "Merges this month to begin with. Shows every color in turn if left out",
     cli_demo: "Try the board with made-up data, without asking GitHub",
     watch_started: |dir| format!("Updating {dir}. Press Ctrl+C to stop"),
 

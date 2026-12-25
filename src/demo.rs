@@ -194,6 +194,13 @@ pub fn board(now: Ts) -> (Board, Pulse) {
 /// How many different boards `scene` has.
 pub const SCENES: usize = 4;
 
+/// This month's merges after `n` updates. Every merge steps over the start of
+/// another color, unless the count to begin with is given.
+pub fn month(n: usize, merged: Option<u32>) -> u32 {
+    let before = merged.unwrap_or([29, 99, 299, 499, 735][n / SCENES % 5]);
+    before + u32::from(n % SCENES == 3)
+}
+
 /// The board after `n` updates: a review is answered, one gets approved, one
 /// is merged. Then it starts over.
 pub fn scene(n: usize, now: Ts, previous: Board) -> Board {

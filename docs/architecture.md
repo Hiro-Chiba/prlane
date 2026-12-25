@@ -87,6 +87,14 @@ The loop sleeps until a key, news, or the next thing that changes by itself, suc
 
 `ui/motion.rs` remembers where each card is drawn. When the data changes, a card sets off from there and arrives after 0.9 seconds on the curve `cubic-bezier(.3, 0, .1, 1)`. If the target changes on the way, it turns without a jump. Positions are whole cells, so a card moves in small steps, not in pixels. Scrolling, choosing, and resizing never animate.
 
+### The big number
+
+`ui/number.rs` holds the count of the month. A digit that changes rolls for 1.4 seconds in half-row steps, and each one to the left starts 0.18 seconds later. Room for one more digit is made before it comes, and closed after the old one has gone, as at the turn of a month. News during a roll waits for its end. The first number after the start does not roll.
+
+The steps of the colors are in one table, `LEVELS`. A digit on its way keeps the color of the number it belongs to, and one that stays changes little by little. Where there are only 256 colors the closest one is used, and with `NO_COLOR` the number is plain.
+
+A rainbow never stands still, which breaks the rule that a resting board draws nothing. So it takes ten frames a second, writes only the cells of the number, and rests while the terminal reports that another window is in use (mode 1004). With 60 pull requests on Linux it takes 0.46% of one processor core and 2 KB of output a second, against 0.03% for the other colors or in the background. Memory is the same, 6 MB.
+
 ### Size
 
 `plan` in `ui/draw.rs` fits the lanes to the window. The numbers come from looking at real boards.

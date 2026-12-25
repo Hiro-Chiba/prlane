@@ -115,9 +115,9 @@ class Screen:
 
 
 class Case:
-    def __init__(self, binary, count=3):
+    def __init__(self, binary, count=3, month=41):
         self.binary = binary
-        self.github = FakeGithub(count)
+        self.github = FakeGithub(count, month)
         self.home = tempfile.mkdtemp(prefix="prlane-e2e-")
         self.env = {"PATH": os.environ["PATH"], "HOME": self.home, "TERM": "xterm-256color",
                     "LANG": "en_US.UTF-8", "PRLANE_HOME": self.home,
@@ -251,6 +251,23 @@ def the_window_can_change_at_any_time(c):
     assert s.ended() == 0
 
 
+def a_rainbow_rests_in_the_background(c):
+    c.github.month = 500
+    s = c.open()
+    s.wait("Sample change number 1")
+    s.read(1)
+    assert s.written(1) > 500, "nothing flows"
+    s.press("\x1b[O")  # What a terminal sends when another window is chosen.
+    s.read(0.5)
+    n = s.written(2)
+    assert n < 400, n
+    s.press("\x1b[I")
+    s.read(0.5)
+    assert s.written(1) > 500, "does not go on"
+    s.press("q")
+    assert s.ended() == 0 and b"\x1b[?1004l" in s.raw
+
+
 def status_never_asks_github(c):
     code, v = c.status()
     assert code == 4 and v["fresh"] is False
@@ -325,7 +342,7 @@ def demo_needs_no_network(c):
 CASES = [
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
     offline_keeps_the_last_board, exclusion_is_saved_and_undone, a_click_opens_the_pull_request,
-    the_window_can_change_at_any_time, status_never_asks_github,
+    the_window_can_change_at_any_time, a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, demo_needs_no_network,
 ]

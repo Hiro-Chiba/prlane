@@ -162,6 +162,7 @@ pub struct Labels {
     pub cli_config_lang: &'static str,
     pub cli_doctor: &'static str,
     pub cli_demo: &'static str,
+    pub cli_demo_merged: &'static str,
     pub watch_started: fn(&str) -> String,
 
     // status

@@ -19,10 +19,10 @@ def user(name):
 
 
 class FakeGithub:
-    def __init__(self, count=3):
+    def __init__(self, count=3, month=41):
         self.prs, self.details, self.calls = {}, {}, []
         self.mode, self.delay = "ok", 0.0
-        self.month, self.points = 41, 0
+        self.month, self.points = month, 0
         self.lock = threading.Lock()
         for n in range(1, count + 1):
             self.add(n)

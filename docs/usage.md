@@ -67,6 +67,8 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 
 **Mouse.** A click on the underlined number or the title opens the pull request, and a click elsewhere on a card chooses it. In the details, the address and each comment open their own place. While the board reads the mouse, select text with `Option` held down in iTerm2, `Fn` in Terminal on a Mac, and `Shift` in most others. `prlane config --mouse off` gives the mouse back to the terminal.
 
+**The big number.** It rolls like an old clock when a merge is added, and its color tells how many there are this month: green, blue from 30, purple from 100, gold from 300, and a flowing rainbow from 500. The rainbow rests while another window is in use. `prlane config --animation off` stops all movement. `prlane demo` shows every color in turn, and `prlane demo --merged 499` begins at a number of your choice.
+
 **Window size.** The board follows the window. From 79 columns the four lanes stand side by side. Narrower or tall windows show them two by two, and small ones show one lane with the names of all four above it. Change it with `h` `l` or a click. The name lights up when a card moves to a lane you cannot see. The smallest size is 24 by 9.
 
 `NO_COLOR` turns colors off.

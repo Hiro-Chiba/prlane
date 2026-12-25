@@ -4,7 +4,8 @@ use crate::config::Config;
 use crate::files::{Done, Hold, Local};
 use crate::model::{Board, Pr, Pulse};
 use crate::text::Ts;
-use crate::ui::motion::Motion;
+use crate::ui::motion::{FRAME_MS, Motion};
+use crate::ui::number::Number;
 use crate::ui::theme::Theme;
 use crate::ui_labels::Labels;
 use crate::view::{self, Columns};
@@ -111,6 +112,10 @@ pub struct App {
     pub mode: Mode,
     pub message: Option<(String, Ts)>,
     pub motion: Motion,
+    pub number: Number,
+    /// Whether this window is the one in use. Terminals that do not tell
+    /// leave it at yes.
+    pub focused: bool,
     /// The next layout may slide cards, because the data changed.
     pub slide: bool,
     last_excluded: Option<String>,
@@ -136,6 +141,8 @@ impl App {
             mode: Mode::Board,
             message: None,
             motion: Motion::default(),
+            number: Number::default(),
+            focused: true,
             slide: false,
             last_excluded: None,
         }
@@ -205,6 +212,12 @@ impl App {
             at = at.min(now + 1);
         }
         at.max(now + 1)
+    }
+
+    /// How long the frame drawn at `ms` may stay, while something moves.
+    pub fn frame_ms(&self, ms: u64) -> Option<u64> {
+        let card = self.motion.is_moving(ms).then_some(FRAME_MS);
+        card.or(self.number.frame_ms(ms))
     }
 
     pub fn is_fresh(&self, now: Ts) -> bool {

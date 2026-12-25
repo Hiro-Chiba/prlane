@@ -4,6 +4,7 @@
 mod app;
 mod draw;
 mod motion;
+mod number;
 mod theme;
 
 use crate::config::Config;
@@ -110,7 +111,7 @@ pub fn run(paths: Paths, cfg: Config, host: String) -> Result<(), String> {
 }
 
 /// The same screen on made-up data that changes every few seconds.
-pub fn demo(cfg: Config) -> Result<(), String> {
+pub fn demo(cfg: Config, merged: Option<u32>) -> Result<(), String> {
     if !io::stdout().is_terminal() {
         return Err(cfg.labels().no_terminal.to_owned());
     }
@@ -123,6 +124,7 @@ pub fn demo(cfg: Config) -> Result<(), String> {
     let news = tx.clone();
     std::thread::spawn(move || {
         let (mut board, mut pulse) = demo::board(text::now());
+        board.month_merged = demo::month(0, merged);
         for n in 1.. {
             let send = |u| news.send(Signal::News(u)).is_ok();
             if !(send(Update::Board(Arc::new(board.clone()))) && send(Update::Pulse(pulse.clone())))
@@ -136,6 +138,7 @@ pub fn demo(cfg: Config) -> Result<(), String> {
             }));
             let now = text::now();
             board = demo::scene(n, now, board);
+            board.month_merged = demo::month(n, merged);
             pulse.fetched_at = now;
         }
     });
@@ -178,13 +181,14 @@ const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
 
 fn enter(mouse: bool) -> io::Result<DefaultTerminal> {
     let term = ratatui::try_init()?;
+    // A crash must not leave the terminal catching clicks.
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        leave();
+        before(info);
+    }));
+    execute!(io::stdout(), event::EnableFocusChange)?;
     if mouse {
-        // A crash must not leave the terminal catching clicks.
-        let before = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            leave();
-            before(info);
-        }));
         #[cfg(windows)]
         execute!(io::stdout(), event::EnableMouseCapture)?;
         #[cfg(not(windows))]
@@ -194,6 +198,7 @@ fn enter(mouse: bool) -> io::Result<DefaultTerminal> {
 }
 
 fn leave() {
+    let _ = execute!(io::stdout(), event::DisableFocusChange);
     #[cfg(windows)]
     let _ = execute!(io::stdout(), event::DisableMouseCapture);
     #[cfg(not(windows))]
@@ -228,16 +233,15 @@ fn events(
         app.tick(now);
         let t = ms(&clock);
         // One frame past the end, so that every card is drawn at rest.
-        let moving = app.motion.is_moving(t);
+        let before = app.frame_ms(t);
         if stale {
             execute!(io::stdout(), BeginSynchronizedUpdate)?;
             term.draw(|f| draw::draw(f, app, now, t))?;
             execute!(io::stdout(), EndSynchronizedUpdate)?;
         }
-        let wait = if moving || app.motion.is_moving(t) {
-            Duration::from_millis(motion::FRAME_MS.saturating_sub(ms(&clock) - t))
-        } else {
-            until(app.next_change(now))
+        let wait = match before.or(app.frame_ms(t)) {
+            Some(frame) => Duration::from_millis(frame.saturating_sub(ms(&clock) - t)),
+            None => until(app.next_change(now)),
         };
         stale = true;
         let mut signal = match rx.recv_timeout(wait) {
@@ -252,6 +256,8 @@ fn events(
                 Signal::Failed(e) => app.pulse.error = Some((app.labels.cannot_save)(&e)),
                 Signal::News(Update::Board(b)) => app.set_board(b, text::now()),
                 Signal::News(Update::Pulse(p)) => app.pulse = p,
+                Signal::Terminal(Event::FocusLost) => app.focused = false,
+                Signal::Terminal(Event::FocusGained) => app.focused = true,
                 Signal::Terminal(Event::Resize(..)) => app.motion.settle(),
                 Signal::Terminal(Event::Key(k)) if k.kind != KeyEventKind::Release => {
                     if let Some(a) = app.key(k, text::now())

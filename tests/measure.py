@@ -27,8 +27,9 @@ def cpu(pid):
     return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
 
 
-def board(binary, count, crowded, seconds):
-    c = Case(binary, count)
+def board(binary, count, crowded, month, seconds):
+    """In 500 merges a rainbow flows, as long as the window is in use."""
+    c = Case(binary, count, abs(month))
     if crowded:
         for n in range(1, count + 1):
             c.github.comment(n, 20, "A long review comment. " * 130)
@@ -37,16 +38,19 @@ def board(binary, count, crowded, seconds):
     s.wait("Sample change")
     s.wait("just updated", 30)
     loaded = time.time() - began
+    if month < 0:
+        s.press("\x1b[O")  # The terminal says that another window is in use.
     s.read(3)
     points, used, start = c.github.points, cpu(s.pid), time.time()
     written = s.written(seconds)
     span = time.time() - start
     name = f"{count} open" + (", 20 long comments each" if crowded else "")
+    name += {500: ", rainbow", -500: ", rainbow in the background"}.get(month, "")
     print(f"{name}: {memory(s.pid):.1f} MB now, {memory(s.pid, 'VmHWM'):.1f} MB at most, "
           f"{(cpu(s.pid) - used) / span * 100:.2f}% CPU, {written} bytes drawn in {span:.0f} s, "
           f"{(c.github.points - points) / span * 3600:.0f} points an hour, "
           f"loaded in {loaded:.2f} s", flush=True)
-    if count == 60 and not crowded:
+    if count == 60 and month == 41:
         took = []
         for _ in range(30):
             t = time.time()
@@ -77,7 +81,8 @@ def main():
     parser.add_argument("--seconds", type=int, default=40)
     args = parser.parse_args()
     binary = os.path.abspath(args.binary)
-    jobs = [(board, 10, False), (board, 60, False), (board, 90, True), (demo,)]
+    jobs = [(board, 10, False, 41), (board, 60, False, 41), (board, 90, True, 41),
+            (board, 60, False, 500), (board, 60, False, -500), (demo,)]
     children = []
     for job, *rest in jobs:
         pid = os.fork()

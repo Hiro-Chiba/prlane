@@ -213,6 +213,7 @@ pub const LABELS: Labels = Labels {
     cli_config_ascii: "罫線をASCIIだけで描く",
     cli_config_lang: "表示の言葉",
     cli_doctor: "ログイン、問い合わせのポイント、応答の速さを実際に確かめる",
+    cli_demo_merged: "今月のマージ数をこの数から始める（なければ全部の色を順に見せる）",
     cli_demo: "架空のデータで画面を試す（GitHubには聞かない）",
     watch_started: |dir| format!("更新を続けています（保存先 {dir}）。Ctrl+C で終わります"),
 

@@ -9,7 +9,8 @@ use crate::status::card_line;
 use crate::text::{self, Ts, fit, short_span, width, wrap};
 use crate::ui::app::{App, Hit, LIT_SECS, Mode};
 use crate::ui::motion::Spot;
-use crate::ui::theme::{Depth, Tone};
+use crate::ui::number::{Cell, Rgb};
+use crate::ui::theme::{Depth, Theme, Tone};
 use crate::view;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -29,20 +30,6 @@ const TWO_ACROSS: u16 = 44;
 const TWO_DOWN: u16 = 30;
 const TWO_DOWN_WIDE: u16 = 36;
 const BIG_NUMBER_HEIGHT: u16 = 22;
-
-/// Digits in a 3 by 5 grid, as in the design.
-const DIGITS: [&str; 10] = [
-    "111101101101111",
-    "010110010010111",
-    "111001111100111",
-    "111001111001111",
-    "101101111001001",
-    "111100111001111",
-    "111100111101111",
-    "111001001001001",
-    "111101111101111",
-    "111101111001111",
-];
 
 struct Lines {
     h: &'static str,
@@ -276,7 +263,7 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Ts, ms: u64) {
     }
     let notice = long_error(app).is_some() || app.pulse.warning.is_some();
     let plan = plan(area, app.col, notice);
-    header(&mut p, app, area, &plan, now);
+    header(&mut p, app, area, &plan, now, ms);
     match &app.mode {
         Mode::Board | Mode::Hold { .. } => lanes(&mut p, app, &plan, now, ms),
         _ => {
@@ -296,11 +283,18 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Ts, ms: u64) {
     }
 }
 
-fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts) {
+fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64) {
     let (l, t, b) = (app.labels, app.theme, app.board.clone());
     let muted = t.fg(Tone::Muted);
     let g = if p.ascii { &ASCII } else { &FINE };
-    let month = b.month_merged.to_string();
+    let flowing = app.focused && t.depth != Depth::None;
+    app.number.aim(
+        b.month_merged,
+        !b.viewer.is_empty(),
+        ms,
+        app.cfg.animation,
+        flowing,
+    );
     let today = b
         .prs
         .iter()
@@ -345,9 +339,9 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts) {
     if plan.big {
         p.put(area.x, area.y, l.month_merged, area.width, muted);
         if p.ascii {
-            p.put(area.x, area.y + 1, &month, area.width, t.fg(Tone::Green));
+            small_number(p, area.x, area.y + 1, &app.number.small(ms), t);
         } else {
-            big_number(p, area.x, area.y + 1, &month, t.fg(Tone::Green));
+            big_number(p, area.x, area.y + 1, &app.number.big(ms), t);
         }
         let r = area.right();
         p.right(
@@ -359,13 +353,7 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts) {
         p.right(r, area.y + 2, &[(&state, t.fg(tone))]);
     } else {
         let mut x = area.x + p.put(area.x, area.y, l.month_merged, area.width, muted) + 1;
-        x += p.put(
-            x,
-            area.y,
-            &month,
-            area.width,
-            t.fg(Tone::Green).add_modifier(Modifier::BOLD),
-        ) + 2;
+        x += small_number(p, x, area.y, &app.number.small(ms), t) + 2;
         let room = (area.right()).saturating_sub(x);
         if width(&state) < room.into() {
             p.right(area.right(), area.y, &[(&state, t.fg(tone))]);
@@ -437,26 +425,30 @@ fn tabs(p: &mut Pen, app: &mut App, area: Rect, y: u16, now: Ts) {
     app.hits.extend(hits);
 }
 
-/// Two grid rows fit in one terminal row, which keeps the dots square.
-fn big_number(p: &mut Pen, x: u16, y: u16, digits: &str, style: Style) {
-    let mut x = x;
-    for d in digits.bytes().filter(u8::is_ascii_digit) {
-        let on = |row: usize, col: usize| {
-            DIGITS[usize::from(d - b'0')].as_bytes().get(row * 3 + col) == Some(&b'1')
+/// Two dots fit in one cell, which keeps them square.
+fn big_number(p: &mut Pen, x: u16, y: u16, cells: &[Cell], t: Theme) {
+    for c in cells {
+        let (glyph, front, back) = match (c.top, c.bottom) {
+            (Some(a), Some(b)) if a == b || t.depth == Depth::None => ("█", a, None),
+            (Some(a), b) => ("▀", a, b),
+            (None, Some(b)) => ("▄", b, None),
+            (None, None) => continue,
         };
-        for row in 0..3 {
-            for col in 0..3 {
-                let c = match (on(row * 2, col), on(row * 2 + 1, col)) {
-                    (true, true) => "█",
-                    (true, false) => "▀",
-                    (false, true) => "▄",
-                    (false, false) => continue,
-                };
-                p.put(x + col as u16, y + row as u16, c, 1, style);
-            }
+        let mut style = Style::new().fg(t.rgb(front));
+        if let Some(back) = back {
+            style = style.bg(t.rgb(back));
         }
-        x += 4;
+        p.put(x + c.x, y + c.y, glyph, 1, style);
     }
+}
+
+/// Returns the cells used.
+fn small_number(p: &mut Pen, x: u16, y: u16, number: &[(char, Rgb)], t: Theme) -> u16 {
+    for (i, (digit, color)) in number.iter().enumerate() {
+        let style = Style::new().fg(t.rgb(*color)).add_modifier(Modifier::BOLD);
+        p.put(x + i as u16, y, &digit.to_string(), 1, style);
+    }
+    number.len() as u16
 }
 
 fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
@@ -916,7 +908,6 @@ mod tests {
     use crate::ui::app::Action;
     use crate::ui::app::tests::app;
     use crate::ui::motion::LENGTH_MS;
-    use crate::ui::theme::Theme;
     use crate::{demo, ui_labels};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
