@@ -42,7 +42,7 @@ jobs:
       - name: Detect changes that affect the build
         id: filter
         if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@v4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           # Everything the crate and its tests read. A change to this
           # workflow runs every check as a canary.
@@ -67,9 +67,11 @@ jobs:
         os: ${{ fromJSON(needs.classify.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -84,10 +86,12 @@ jobs:
     if: needs.classify.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
-      - run: npm install --no-save graphql@16 @octokit/graphql-schema@16
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: npm install --no-save --ignore-scripts graphql@16 @octokit/graphql-schema@16
       - name: Check fields, cost, and the shape of answers
         env:
           PRLANE_SAMPLES: target/samples
@@ -103,7 +107,9 @@ jobs:
     if: needs.classify.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Read minimum Rust version
         id: msrv
         shell: bash
@@ -120,7 +126,9 @@ jobs:
     if: needs.classify.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup toolchain install --no-self-update
       - run: cargo install cargo-audit --version 0.22.1 --locked
       - run: cargo audit
