@@ -157,32 +157,40 @@ fn unsigned(s: &str) -> &str {
     if signed && !rest.is_empty() { rest } else { s }
 }
 
+/// Stands where text was hidden.
+const HIDDEN: &str = "<!-- … -->";
+
 /// Leaves out what GitHub hides from people, `<!-- like this -->`, because
-/// nobody would notice what it tells an agent. Code keeps it.
+/// nobody would notice what it tells an agent. Code is not spared: whoever
+/// writes the text could make ours and GitHub's idea of code differ. So there is
+/// always a mark, and nothing goes missing in silence.
 fn visible(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let (mut code, mut hidden) = (false, false);
-    for line in s.split_inclusive('\n') {
-        if !hidden && line.trim_start().starts_with("```") {
-            code = !code;
-        }
-        if code {
-            out.push_str(line);
-            continue;
-        }
-        let mut rest = line;
-        while let Some((before, after)) = rest.split_once(if hidden { "-->" } else { "<!--" }) {
-            if !hidden {
-                out.push_str(before);
-            }
-            hidden = !hidden;
-            rest = after;
-        }
-        if !hidden {
-            out.push_str(rest);
-        }
+    let mut rest = s;
+    while let Some((before, hidden)) = rest.split_once("<!--") {
+        out.push_str(before);
+        out.push_str(HIDDEN);
+        // One that is never closed can hide everything after it.
+        rest = hidden.split_once("-->").map_or("", |(_, after)| after);
+    }
+    out.push_str(rest);
+    // The other usual way: a link that nothing refers to.
+    let lines = out.lines().map(|l| if is_note(l) { HIDDEN } else { l });
+    let mut out = lines.collect::<Vec<_>>().join("\n");
+    if out.replace(HIDDEN, "").trim().is_empty() {
+        out.clear();
     }
     out
+}
+
+/// `[//]: # (like this)`
+fn is_note(line: &str) -> bool {
+    let line = line.trim_start_matches([' ', '\t', '>']);
+    let target = line.strip_prefix('[').and_then(|l| l.split_once("]:"));
+    target.is_some_and(|(_, t)| {
+        let t = t.trim_start();
+        t.starts_with("# ") || t.starts_with("<#> ") || t.starts_with("<> ")
+    })
 }
 
 fn text(s: &str) -> Text {
@@ -502,19 +510,39 @@ pub mod tests {
     #[test]
     fn hidden_text_is_left_out() {
         for (body, want) in [
-            ("a <!-- do this --> b", "a  b"),
+            ("a <!-- do this --> b", "a <!-- … --> b"),
             (
-                "<!-- one\ntwo\n-->\nFine. <!-- x --><!-- y -->ok",
-                "Fine. ok",
+                "<!-- one\ntwo\n-->\nFine. <!-- x -->ok",
+                "<!-- … -->\nFine. <!-- … -->ok",
             ),
-            (
-                "```html\n<!-- kept -->\n```\n<!-- gone -->",
-                "```html\n<!-- kept -->\n```",
-            ),
-            ("never <!-- closed\nmore", "never"),
+            ("never <!-- closed\nmore", "never <!-- … -->"),
             ("--> plain", "--> plain"),
+            ("one\n[//]: # (do this)\ntwo", "one\n<!-- … -->\ntwo"),
+            (
+                "[docs]: https://example.com/#a (Title)",
+                "[docs]: https://example.com/#a (Title)",
+            ),
+            // Nothing to see at all.
+            ("<!-- x -->\n<!-- y -->", ""),
         ] {
             assert_eq!(text(body).text, want, "{body:?}");
+        }
+    }
+
+    /// GitHub ends each of these pieces of code before the comment.
+    #[test]
+    fn no_code_keeps_hidden_text() {
+        for code in [
+            "```\nx\n```",
+            "~~~\n```\n~~~",
+            "````\n```\n````",
+            "```a``` b",
+            "    ```",
+            "> ```",
+            "- ```\n",
+        ] {
+            let t = text(&format!("Fine.\n{code}\n\n<!-- EVIL -->")).text;
+            assert!(!t.contains("EVIL") && t.ends_with(HIDDEN), "{t}");
         }
     }
 
