@@ -24,6 +24,7 @@ import unicodedata
 
 from fake_github import FakeGithub
 
+CASE_SECONDS = 90
 LEAVE = b"\x1b[?1049l"
 MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h", b"\x1b[?1000l"
 
@@ -172,8 +173,9 @@ def two_boards_share_one_fetcher(c):
     asked = c.github.count() - before
     assert asked <= 4, f"{asked} queries in 12 seconds"
     # The survivor takes over, even when the first one is killed.
+    # On a Mac it only ends once its last output has been read.
     os.kill(first.pid, signal.SIGKILL)
-    os.waitpid(first.pid, 0)
+    first.ended()
     c.github.change(1, statusCheckRollup={"state": "FAILURE"})
     second.wait("CI failed: unit-test")
     second.press("q")
@@ -329,6 +331,10 @@ CASES = [
 ]
 
 
+def too_long(*_):
+    raise AssertionError(f"still running after {CASE_SECONDS} seconds")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
@@ -341,6 +347,9 @@ def main():
     for case in cases:
         pid = os.fork()
         if pid == 0:
+            # A case that hangs should say which one it is.
+            signal.signal(signal.SIGALRM, too_long)
+            signal.alarm(CASE_SECONDS)
             try:
                 case(Case(binary))
             except BaseException as e:
