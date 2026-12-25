@@ -166,12 +166,12 @@ fn visible(s: &str) -> String {
         if !hidden && line.trim_start().starts_with("```") {
             code = !code;
         }
+        if code {
+            out.push_str(line);
+            continue;
+        }
         let mut rest = line;
-        while !code {
-            let mark = if hidden { "-->" } else { "<!--" };
-            let Some((before, after)) = rest.split_once(mark) else {
-                break;
-            };
+        while let Some((before, after)) = rest.split_once(if hidden { "-->" } else { "<!--" }) {
             if !hidden {
                 out.push_str(before);
             }
