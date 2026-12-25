@@ -8,12 +8,18 @@ use crate::ui::motion::Motion;
 use crate::ui::theme::Theme;
 use crate::ui_labels::Labels;
 use crate::view::{self, Columns};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::{Position, Rect};
 use std::sync::Arc;
 
 /// How long a card that changed columns stays lit.
 pub const LIT_SECS: i64 = 8;
 const MESSAGE_SECS: i64 = 8;
+/// Trackpads send a flood of wheel events. One card per this time is brisk
+/// and still easy to follow.
+const WHEEL_MS: u64 = 45;
 const MAX_HOLD_CHARS: usize = 60;
 
 #[derive(Debug, PartialEq)]
@@ -35,6 +41,15 @@ pub enum Mode {
         id: String,
         text: String,
     },
+}
+
+/// What a place on the screen stands for. Later ones lie on top.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hit {
+    Lane(usize),
+    Card(String),
+    /// Opens this pull request, or a comment on it.
+    Open(String, Option<String>),
 }
 
 /// Work that reaches outside the screen, done by the event loop.
@@ -88,6 +103,11 @@ pub struct App {
     pub chosen: [Option<String>; 4],
     row: [usize; 4],
     pub scroll: [usize; 4],
+    /// Whole cards that fit into each lane, and where everything is. Both as
+    /// last drawn.
+    pub room: [usize; 4],
+    pub hits: Vec<(Rect, Hit)>,
+    wheeled_at: u64,
     pub mode: Mode,
     pub message: Option<(String, Ts)>,
     pub motion: Motion,
@@ -110,6 +130,9 @@ impl App {
             chosen: Default::default(),
             row: [0; 4],
             scroll: [0; 4],
+            room: [1; 4],
+            hits: Vec::new(),
+            wheeled_at: 0,
             mode: Mode::Board,
             message: None,
             motion: Motion::default(),
@@ -306,7 +329,9 @@ impl App {
                 return Some(Action::Refresh);
             }
             KeyCode::Char('c') => {
-                self.cfg.compact = !self.cfg.compact;
+                self.cfg.density = self.cfg.density.next();
+                self.say(l.density[self.cfg.density as usize].to_owned(), now);
+                self.slide = self.cfg.animation;
                 return Some(Action::SaveConfig);
             }
             KeyCode::Char('x') => {
@@ -371,6 +396,84 @@ impl App {
             _ => {}
         }
         None
+    }
+
+    pub fn mouse(&mut self, m: MouseEvent, ms: u64) -> Option<Action> {
+        if matches!(self.mode, Mode::Hold { .. }) {
+            return None;
+        }
+        let under = |a: &App, p: fn(&Hit) -> bool| {
+            let at = Position::new(m.column, m.row);
+            let hit = a.hits.iter().rev().find(|(r, h)| r.contains(at) && p(h));
+            hit.map(|(_, h)| h.clone())
+        };
+        let down = match m.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                return match under(self, |_| true)? {
+                    Hit::Lane(c) => {
+                        self.col = c;
+                        None
+                    }
+                    Hit::Card(id) => {
+                        self.choose(&id);
+                        None
+                    }
+                    Hit::Open(id, url) => {
+                        if self.mode == Mode::Board {
+                            self.choose(&id);
+                        }
+                        let url = url.or_else(|| self.find(&id).map(|p| p.url.clone()));
+                        url.map(Action::Open)
+                    }
+                };
+            }
+            MouseEventKind::ScrollDown => true,
+            MouseEventKind::ScrollUp => false,
+            _ => return None,
+        };
+        if ms < self.wheeled_at + WHEEL_MS && self.wheeled_at > 0 {
+            return None;
+        }
+        self.wheeled_at = ms;
+        match &mut self.mode {
+            Mode::Detail { top, .. } => {
+                *top = if down {
+                    *top + 1
+                } else {
+                    top.saturating_sub(1)
+                };
+            }
+            Mode::Board => {
+                let Some(Hit::Lane(c)) = under(self, |h| matches!(h, Hit::Lane(_))) else {
+                    return None;
+                };
+                // The view moves, and takes the choice along only when it
+                // would leave the screen.
+                let last = self.cols[c].len().saturating_sub(self.room[c]);
+                let top = if down {
+                    (self.scroll[c] + 1).min(last)
+                } else {
+                    self.scroll[c].saturating_sub(1)
+                };
+                self.scroll[c] = top;
+                self.col = c;
+                self.go(self.row[c].clamp(top, top + self.room[c] - 1));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn choose(&mut self, id: &str) {
+        for c in 0..4 {
+            let row = self.cols[c]
+                .iter()
+                .position(|&i| self.board.prs[i].id == id);
+            if let Some(row) = row {
+                self.col = c;
+                self.go(row);
+            }
+        }
     }
 
     fn go(&mut self, row: usize) {

@@ -1,5 +1,5 @@
 use crate::classify::Column;
-use crate::config::Config;
+use crate::config::{Config, Density};
 use crate::files::Paths;
 use crate::runner::{self, Runner, Update};
 use crate::status::{self, Ask};
@@ -81,7 +81,15 @@ fn command(l: &'static Labels) -> Command {
                 .arg(repo("exclude", l.cli_config_exclude))
                 .arg(repo("include", l.cli_config_include))
                 .arg(on_off("animation", l.cli_config_animation))
-                .arg(on_off("compact", l.cli_config_compact))
+                .arg(on_off("mouse", l.cli_config_mouse))
+                .arg(
+                    Arg::new("density")
+                        .long("density")
+                        .value_name("auto|compact|roomy")
+                        .value_parser(PossibleValuesParser::new(Density::ALL.map(Density::code)))
+                        .hide_possible_values(true)
+                        .help(l.cli_config_density),
+                )
                 .arg(on_off("ascii", l.cli_config_ascii))
                 .arg(
                     Arg::new("lang")
@@ -174,7 +182,13 @@ fn config(paths: &Paths, mut cfg: Config, a: &ArgMatches) -> Result<(), String> 
     }
     let on = |name: &str| a.get_one::<String>(name).map(|v| v == "on");
     cfg.animation = on("animation").unwrap_or(cfg.animation);
-    cfg.compact = on("compact").unwrap_or(cfg.compact);
+    cfg.mouse = on("mouse").unwrap_or(cfg.mouse);
+    if let Some(d) = a.get_one::<String>("density") {
+        cfg.density = Density::ALL
+            .into_iter()
+            .find(|k| k.code() == d)
+            .unwrap_or_default();
+    }
     cfg.ascii = on("ascii").unwrap_or(cfg.ascii);
     if let Some(c) = a.get_one::<String>("lang") {
         cfg.lang = Some(c.clone());

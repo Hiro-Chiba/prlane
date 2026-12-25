@@ -43,9 +43,9 @@ prlane status --json   # Read the saved board from a script
 
 | Key | Action |
 | --- | --- |
-| `h` `j` `k` `l` / arrows | Move |
+| `h` `j` `k` `l` / arrows / wheel | Move |
 | `Enter` | Show details |
-| `o` | Open in the browser |
+| `o` / click on a title | Open in the browser |
 | `x` / `u` | Exclude the repository, or undo |
 | `?` | All keys |
 | `q` | Quit |

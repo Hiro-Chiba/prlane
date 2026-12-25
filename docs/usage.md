@@ -49,21 +49,27 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 | Key | Action |
 | --- | --- |
 | `h` `l` / `←` `→` / `Tab` | Change lane |
-| `j` `k` / `↓` `↑` | Choose a card |
+| `j` `k` / `↓` `↑` / wheel | Move through the cards |
 | `1` to `4` | Jump to a lane |
 | `g` `G` | First or last card |
 | `Enter` | Details: reviewers, failed checks, open comments |
-| `o` | Open in the browser |
+| `o` / click on a title | Open in the browser |
 | `p` | Put on hold, or release |
 | `d` | Mark follow-ups done, or undo |
 | `x` | Exclude this repository |
 | `u` | Undo the last exclusion |
 | `e` | Choose repositories to exclude |
-| `c` | Tighten or loosen the cards |
+| `c` | Space between cards: automatic, tight, roomy |
 | `r` | Refresh now |
 | `q` | Quit |
 
-Below 76 columns the lanes stand two by two, and on small screens one at a time. `NO_COLOR` turns colors off.
+**Long lanes.** `↓6` on the frame means six more below, and the bar on the right shows where you are. The lane in use has a thick frame.
+
+**Mouse.** A click on the underlined number or the title opens the pull request, and a click elsewhere on a card chooses it. In the details, the address and each comment open their own place. While the board reads the mouse, select text with `Option` held down in iTerm2, `Fn` in Terminal on a Mac, and `Shift` in most others. `prlane config --mouse off` gives the mouse back to the terminal.
+
+**Window size.** The board follows the window. From 79 columns the four lanes stand side by side. Narrower or tall windows show them two by two, and small ones show one lane with the names of all four above it. Change it with `h` `l` or a click. The name lights up when a card moves to a lane you cannot see. The smallest size is 24 by 9.
+
+`NO_COLOR` turns colors off.
 
 ## Scripts and coding agents
 
@@ -123,7 +129,8 @@ To tell a coding agent about it, paste this into your CLAUDE.md or AGENTS.md:
 prlane config --exclude owner/name --exclude owner/other
 prlane config --include owner/name
 prlane config --animation off
-prlane config --compact on
+prlane config --density compact   # auto, compact, or roomy
+prlane config --mouse off
 prlane config --ascii on      # For terminals that draw lines two cells wide
 prlane config --lang ja       # en or ja. Follows LANG by default
 ```

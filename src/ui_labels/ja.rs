@@ -1,4 +1,4 @@
-use super::Labels;
+use super::{Labels, Short};
 
 pub const LABELS: Labels = Labels {
     columns: [
@@ -7,6 +7,8 @@ pub const LABELS: Labels = Labels {
         "マージできる",
         "マージ済み 今日",
     ],
+    columns_short: ["私の作業待ち", "レビュー待ち", "マージできる", "今日マージ"],
+    columns_tab: ["作業", "レビュー", "マージ可", "今日"],
     month_merged: "今月のマージ",
     all_repos: "全リポジトリ",
     excluded_count: |n| format!("{n}リポジトリを除外中"),
@@ -18,7 +20,13 @@ pub const LABELS: Labels = Labels {
     retry_in: |wait| format!("{wait}後に再試行"),
     slowed_down: |every| format!("利用枠の節約中 {every}ごと"),
     empty_column: "なし",
-    more_below: |n| format!("あと{n}件"),
+    more_above: |n| format!("↑{n}件"),
+    more_below: |n| format!("↓{n}件"),
+    density: [
+        "カードの間隔: 自動",
+        "カードの間隔: 詰める",
+        "カードの間隔: 空ける",
+    ],
     too_small: "画面をもう少し広げてください",
 
     now: "今",
@@ -63,8 +71,27 @@ pub const LABELS: Labels = Labels {
     on_hold_for: |why| format!("保留: {why}"),
     followups: |n| format!("別PRの宿題 {n}件"),
 
+    short: Short {
+        conflict: "競合",
+        changes_requested: "要修正",
+        comments: |n| format!("指摘 {n}件"),
+        behind: "要取込",
+        blocked: "条件未達",
+        no_reviewer: "依頼前",
+        rereview_not_requested: "再依頼前",
+        rereview: "再依頼済",
+        details_missing: "詳細なし",
+        checking_merge: "確認中",
+        parent_first: |n| format!("先に #{n}"),
+        in_merge_queue: "順番待ち",
+        approved: "承認済",
+        no_review_needed: "CI成功",
+        followups: |n| format!("宿題 {n}件"),
+    },
+
     footer: &[
-        ("hjkl", "移動"),
+        ("jk", "上下に送る"),
+        ("hl", "レーン"),
         ("enter", "詳細"),
         ("o", "開く"),
         ("x", "除外"),
@@ -74,7 +101,9 @@ pub const LABELS: Labels = Labels {
     help_title: "ヘルプ",
     help: &[
         ("h l ← →", "列を移る"),
-        ("j k ↑ ↓", "カードを選ぶ"),
+        ("j k ↑ ↓", "カードを選ぶ・上下に送る"),
+        ("ホイール", "レーンを上下に送る"),
+        ("クリック", "番号と題名の行でPRを開く"),
         ("1 2 3 4", "その列へ飛ぶ"),
         ("g G", "列の先頭・末尾"),
         ("enter", "詳細を見る"),
@@ -84,7 +113,7 @@ pub const LABELS: Labels = Labels {
         ("x", "このリポジトリを除外する"),
         ("u", "直前の除外を元に戻す"),
         ("e", "除外するリポジトリを選ぶ"),
-        ("c", "カードの間を詰める・戻す"),
+        ("c", "カードの間隔を変える（自動・詰める・空ける）"),
         ("r", "いますぐ更新"),
         ("q", "終了"),
     ],
@@ -169,7 +198,8 @@ pub const LABELS: Labels = Labels {
     cli_config_exclude: "このリポジトリを盤面から外す（owner/name）",
     cli_config_include: "外したリポジトリを戻す（owner/name）",
     cli_config_animation: "カードの動き",
-    cli_config_compact: "カードの間を詰める",
+    cli_config_mouse: "クリックとホイール",
+    cli_config_density: "カードの間隔",
     cli_config_ascii: "罫線をASCIIだけで描く",
     cli_config_lang: "表示の言葉",
     cli_doctor: "ログイン、問い合わせのポイント、応答の速さを実際に確かめる",

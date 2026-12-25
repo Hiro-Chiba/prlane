@@ -25,8 +25,10 @@ pub struct Config {
     pub exclude: Vec<String>,
     /// Slide cards to their new place when the board changes.
     pub animation: bool,
-    /// Drop the lines between cards.
-    pub compact: bool,
+    /// Space between cards.
+    pub density: Density,
+    /// Clicks and the wheel. Off gives plain text selection back.
+    pub mouse: bool,
     /// Draw with ASCII only.
     pub ascii: bool,
     /// Language code from `ui_labels`. Follows the locale when absent.
@@ -37,6 +39,32 @@ pub struct Config {
     pub hold_labels: Vec<String>,
     /// Phrases that mark a review comment as work for another pull request.
     pub followup_phrases: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    /// Roomy while every card fits, compact as soon as one would not.
+    #[default]
+    Auto,
+    Compact,
+    Roomy,
+}
+
+impl Density {
+    pub const ALL: [Density; 3] = [Density::Auto, Density::Compact, Density::Roomy];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Density::Auto => "auto",
+            Density::Compact => "compact",
+            Density::Roomy => "roomy",
+        }
+    }
+
+    pub fn next(self) -> Density {
+        Density::ALL[(self as usize + 1) % 3]
+    }
 }
 
 fn strings(v: &[&str]) -> Vec<String> {
@@ -51,7 +79,8 @@ impl Default for Config {
             list_seconds: 30,
             exclude: Vec::new(),
             animation: true,
-            compact: false,
+            density: Density::Auto,
+            mouse: true,
             ascii: false,
             lang: None,
             count_bots: true,

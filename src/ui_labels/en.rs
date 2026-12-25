@@ -1,4 +1,4 @@
-use super::Labels;
+use super::{Labels, Short};
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -11,6 +11,8 @@ pub const LABELS: Labels = Labels {
         "Ready to merge",
         "Merged today",
     ],
+    columns_short: ["My work", "In review", "Ready", "Merged today"],
+    columns_tab: ["Work", "Review", "Ready", "Today"],
     month_merged: "Merged this month",
     all_repos: "all repositories",
     excluded_count: |n| plural(n, "repository excluded", "repositories excluded"),
@@ -22,7 +24,9 @@ pub const LABELS: Labels = Labels {
     retry_in: |wait| format!("retrying in {wait}"),
     slowed_down: |every| format!("saving rate limit, every {every}"),
     empty_column: "none",
-    more_below: |n| format!("{n} more"),
+    more_above: |n| format!("↑{n}"),
+    more_below: |n| format!("↓{n}"),
+    density: ["Spacing: auto", "Spacing: compact", "Spacing: roomy"],
     too_small: "Please make the window a little larger",
 
     now: "now",
@@ -67,8 +71,27 @@ pub const LABELS: Labels = Labels {
     on_hold_for: |why| format!("on hold: {why}"),
     followups: |n| plural(n, "follow-up", "follow-ups"),
 
+    short: Short {
+        conflict: "conflict",
+        changes_requested: "to fix",
+        comments: |n| plural(n, "comment", "comments"),
+        behind: "behind",
+        blocked: "blocked",
+        no_reviewer: "ask review",
+        rereview_not_requested: "ask again",
+        rereview: "re-review",
+        details_missing: "no details",
+        checking_merge: "checking",
+        parent_first: |n| format!("after #{n}"),
+        in_merge_queue: "queued",
+        approved: "approved",
+        no_review_needed: "CI passed",
+        followups: |n| plural(n, "later", "later"),
+    },
+
     footer: &[
-        ("hjkl", "move"),
+        ("jk", "scroll"),
+        ("hl", "lane"),
         ("enter", "details"),
         ("o", "open"),
         ("x", "exclude"),
@@ -78,7 +101,9 @@ pub const LABELS: Labels = Labels {
     help_title: "Help",
     help: &[
         ("h l ← →", "change column"),
-        ("j k ↑ ↓", "choose a card"),
+        ("j k ↑ ↓", "choose a card, scroll"),
+        ("wheel", "scroll the lane"),
+        ("click", "open the pull request, on its number and title"),
         ("1 2 3 4", "jump to a column"),
         ("g G", "first or last card"),
         ("enter", "show details"),
@@ -88,7 +113,7 @@ pub const LABELS: Labels = Labels {
         ("x", "exclude this repository"),
         ("u", "undo the last exclusion"),
         ("e", "choose repositories to exclude"),
-        ("c", "tighten or loosen the cards"),
+        ("c", "change the spacing: auto, compact, roomy"),
         ("r", "refresh now"),
         ("q", "quit"),
     ],
@@ -173,7 +198,8 @@ Exit codes:
     cli_config_exclude: "Leave a repository off the board",
     cli_config_include: "Bring an excluded repository back",
     cli_config_animation: "Slide cards to their new place",
-    cli_config_compact: "No space between cards",
+    cli_config_mouse: "Clicks and the wheel",
+    cli_config_density: "Space between cards",
     cli_config_ascii: "Draw with ASCII only",
     cli_config_lang: "Display language",
     cli_doctor: "Check the login and measure what the queries cost",

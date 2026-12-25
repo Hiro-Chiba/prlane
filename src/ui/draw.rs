@@ -2,11 +2,12 @@
 //! over the frames and the cards at rest.
 
 use crate::classify::Column;
-use crate::digest::{SEP, people};
+use crate::config::Density;
+use crate::digest::{SEP, people, without_prefix};
 use crate::model::{Note, Pr};
 use crate::status::card_line;
 use crate::text::{self, Ts, fit, short_span, width, wrap};
-use crate::ui::app::{App, LIT_SECS, Mode};
+use crate::ui::app::{App, Hit, LIT_SECS, Mode};
 use crate::ui::motion::Spot;
 use crate::ui::theme::{Depth, Tone};
 use crate::view;
@@ -18,11 +19,16 @@ use ratatui::style::{Modifier, Style};
 const CARD_ROWS: u16 = 3;
 const MIN_WIDTH: u16 = 24;
 const MIN_HEIGHT: u16 = 9;
-/// Four columns side by side, or two by two, or one at a time.
-const FOUR_ACROSS: u16 = 76;
+/// Lanes of 19 cells. Every reason fits there without being cut.
+const FOUR_ACROSS: u16 = 79;
+/// From here, four lanes are wide enough whatever the height.
+const FOUR_WIDE: u16 = 100;
 const TWO_ACROSS: u16 = 44;
-const TWO_DOWN: u16 = 26;
-const BIG_NUMBER_HEIGHT: u16 = 18;
+/// Two by two halves the height, so each lane must still show four cards.
+/// Between `FOUR_ACROSS` and `FOUR_WIDE` it has to be worth more than that.
+const TWO_DOWN: u16 = 30;
+const TWO_DOWN_WIDE: u16 = 36;
+const BIG_NUMBER_HEIGHT: u16 = 22;
 
 /// Digits in a 3 by 5 grid, as in the design.
 const DIGITS: [&str; 10] = [
@@ -42,7 +48,14 @@ struct Lines {
     h: &'static str,
     v: &'static str,
     corners: [&'static str; 4],
+    /// The lane in use has a stronger frame.
+    strong_h: &'static str,
+    strong_v: &'static str,
+    strong_corners: [&'static str; 4],
+    thumb: &'static str,
     bar: &'static str,
+    /// The first row of a card that touches the one above.
+    bar_top: &'static str,
     dot: &'static str,
     on: &'static str,
     off: &'static str,
@@ -52,7 +65,12 @@ const FINE: Lines = Lines {
     h: "─",
     v: "│",
     corners: ["┌", "┐", "└", "┘"],
+    strong_h: "━",
+    strong_v: "┃",
+    strong_corners: ["┏", "┓", "┗", "┛"],
+    thumb: "█",
     bar: "▌",
+    bar_top: "▖",
     dot: "●",
     on: "✓",
     off: " ",
@@ -61,7 +79,12 @@ const ASCII: Lines = Lines {
     h: "-",
     v: "|",
     corners: ["+", "+", "+", "+"],
+    strong_h: "=",
+    strong_v: "|",
+    strong_corners: ["+", "+", "+", "+"],
+    thumb: "#",
     bar: "|",
+    bar_top: "|",
     dot: "*",
     on: "x",
     off: " ",
@@ -81,8 +104,12 @@ impl Pen<'_> {
         }
         let max = max.min(area.right() - x);
         let swapped;
-        let s = if self.ascii && s.contains(['·', '…']) {
-            swapped = s.replace('·', "-").replace('…', "..");
+        let s = if self.ascii && s.contains(['·', '…', '↑', '↓']) {
+            swapped = s
+                .replace('·', "-")
+                .replace('…', "..")
+                .replace('↑', "^")
+                .replace('↓', "v");
             swapped.as_str()
         } else {
             s
@@ -120,18 +147,23 @@ impl Pen<'_> {
         if r.width < 2 || r.height < 2 {
             return;
         }
+        let (h, v, corners) = if bold {
+            (g.strong_h, g.strong_v, g.strong_corners)
+        } else {
+            (g.h, g.v, g.corners)
+        };
         let (right, bottom) = (r.right() - 1, r.bottom() - 1);
         for x in r.x + 1..right {
-            self.put(x, r.y, g.h, 1, style);
-            self.put(x, bottom, g.h, 1, style);
+            self.put(x, r.y, h, 1, style);
+            self.put(x, bottom, h, 1, style);
         }
         for y in r.y + 1..bottom {
-            self.put(r.x, y, g.v, 1, style);
-            self.put(right, y, g.v, 1, style);
+            self.put(r.x, y, v, 1, style);
+            self.put(right, y, v, 1, style);
         }
         for ((x, y), c) in [(r.x, r.y), (right, r.y), (r.x, bottom), (right, bottom)]
             .into_iter()
-            .zip(g.corners)
+            .zip(corners)
         {
             self.put(x, y, c, 1, style);
         }
@@ -141,7 +173,7 @@ impl Pen<'_> {
             } else {
                 style
             };
-            let t = fit(title, usize::from(r.width - 5), self.ascii);
+            let t = fit(title, usize::from(r.width - 4), self.ascii);
             self.put(r.x + 1, r.y, &format!(" {t} "), r.width - 2, s);
         }
     }
@@ -161,24 +193,33 @@ impl Pen<'_> {
     }
 }
 
-/// Where the frame of each visible column goes.
+/// Where the frame of each visible lane goes.
 struct Plan {
     lanes: Vec<(usize, Rect)>,
     big: bool,
+    /// The row for a notice, or for the names of the lanes when only one fits.
     notice: u16,
 }
 
-fn plan(area: Rect, col: usize) -> Plan {
-    let four = area.width >= FOUR_ACROSS;
-    let two = !four && area.width >= TWO_ACROSS && area.height >= TWO_DOWN;
-    let big = area.height >= BIG_NUMBER_HEIGHT && area.width >= TWO_ACROSS;
+/// Fits the board to the window. `notice` is whether there is something to say
+/// above the lanes, which takes a row even where rows are short.
+fn plan(area: Rect, col: usize, notice: bool) -> Plan {
+    let (w, h) = (area.width, area.height);
+    let two = if w >= FOUR_ACROSS {
+        w < FOUR_WIDE && h >= TWO_DOWN_WIDE
+    } else {
+        w >= TWO_ACROSS && h >= TWO_DOWN
+    };
+    let four = w >= FOUR_ACROSS && !two;
+    let single = !two && !four;
+    let big = h >= BIG_NUMBER_HEIGHT && w >= TWO_ACROSS;
     let top = if big { 4 } else { 1 };
-    // One row for a notice above the lanes, one for the keys below.
+    let extra = u16::from(big || single || notice);
     let body = Rect {
         x: area.x,
-        y: area.y + top + 1,
-        width: area.width,
-        height: area.height.saturating_sub(top + 2),
+        y: area.y + top + extra,
+        width: w,
+        height: h.saturating_sub(top + extra + 1),
     };
     let across = |n: u16, y: u16, h: u16| {
         let gaps = n - 1;
@@ -209,8 +250,14 @@ fn plan(area: Rect, col: usize) -> Plan {
     }
 }
 
+/// Too long for the corner, so it goes above the lanes.
+fn long_error(app: &App) -> Option<&String> {
+    app.pulse.error.as_ref().filter(|e| width(e) > 24)
+}
+
 pub fn draw(f: &mut Frame, app: &mut App, now: Ts, ms: u64) {
     let area = f.area();
+    app.hits.clear();
     let mut p = Pen {
         buf: f.buffer_mut(),
         ascii: app.theme.ascii,
@@ -225,14 +272,15 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Ts, ms: u64) {
         );
         return;
     }
-    let plan = plan(area, app.col);
+    let notice = long_error(app).is_some() || app.pulse.warning.is_some();
+    let plan = plan(area, app.col, notice);
     header(&mut p, app, area, &plan, now);
     match &app.mode {
         Mode::Board | Mode::Hold { .. } => lanes(&mut p, app, &plan, now, ms),
         _ => {
             let body = Rect {
-                y: plan.notice + 1,
-                height: area.height.saturating_sub(plan.notice - area.y + 2),
+                y: plan.lanes[0].1.y,
+                height: (area.bottom() - 1).saturating_sub(plan.lanes[0].1.y),
                 ..area
             };
             sheet(&mut p, app, body, now);
@@ -246,8 +294,8 @@ pub fn draw(f: &mut Frame, app: &mut App, now: Ts, ms: u64) {
     }
 }
 
-fn header(p: &mut Pen, app: &App, area: Rect, plan: &Plan, now: Ts) {
-    let (l, t, b) = (app.labels, app.theme, &app.board);
+fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts) {
+    let (l, t, b) = (app.labels, app.theme, app.board.clone());
     let muted = t.fg(Tone::Muted);
     let g = if p.ascii { &ASCII } else { &FINE };
     let month = b.month_merged.to_string();
@@ -328,7 +376,7 @@ fn header(p: &mut Pen, app: &App, area: Rect, plan: &Plan, now: Ts) {
         }
     }
 
-    let long = app.pulse.error.as_ref().filter(|e| width(e) > 24);
+    let long = long_error(app);
     if let Some(s) = long.or(app.pulse.warning.as_ref()) {
         let tone = if long.is_some() {
             Tone::Red
@@ -337,23 +385,54 @@ fn header(p: &mut Pen, app: &App, area: Rect, plan: &Plan, now: Ts) {
         };
         p.put(area.x, plan.notice, s, area.width, t.fg(tone));
     } else if plan.lanes.len() == 1 {
-        // Only one column fits, so list the others by size.
-        let mut x = area.x;
-        for c in Column::ALL {
-            let i = c.index();
-            let mut style = t.fg(t.lane(c));
-            if i == app.col {
-                style = style.add_modifier(Modifier::BOLD | Modifier::REVERSED);
-            }
-            x += p.put(
-                x,
-                plan.notice,
-                &format!(" {} ", app.cols[i].len()),
-                area.right().saturating_sub(x),
-                style,
-            ) + 1;
-        }
+        tabs(p, app, area, plan.notice, now);
     }
+}
+
+/// The names and sizes of all lanes, when only one of them is on the screen.
+/// A lane that a card just moved to lights up, since the card cannot be seen.
+fn tabs(p: &mut Pen, app: &mut App, area: Rect, y: u16, now: Ts) {
+    let l = app.labels;
+    let count = |i: usize| app.cols[i].len();
+    // The fullest row that fits: air around long names, then no air, then
+    // short names, and at last numbers only, beside the name in use.
+    let rows = [
+        (l.columns_short, " "),
+        (l.columns_short, ""),
+        (l.columns_tab, " "),
+        (l.columns_tab, ""),
+    ]
+    .map(|(names, pad)| [0, 1, 2, 3].map(|i| format!("{pad}{} {}{pad}", names[i], count(i))));
+    let fits = |r: &&[String; 4]| {
+        r.iter().map(|s| width(s) + 1).sum::<usize>() <= usize::from(area.width) + 1
+    };
+    let row = rows.iter().find(fits).cloned().unwrap_or_else(|| {
+        [0, 1, 2, 3].map(|i| {
+            if i == app.col {
+                format!(" {} {} ", l.columns_tab[i], count(i))
+            } else {
+                format!(" {} ", count(i))
+            }
+        })
+    });
+    let mut x = area.x;
+    let mut hits = Vec::new();
+    for c in Column::ALL {
+        let i = c.index();
+        let mut style = app.theme.fg(app.theme.lane(c));
+        let news = app.cols[i]
+            .iter()
+            .any(|&n| app.board.prs[n].moved_at + LIT_SECS > now);
+        if i == app.col {
+            style = style.add_modifier(Modifier::BOLD | Modifier::REVERSED);
+        } else if news {
+            style = app.theme.lit().patch(style).add_modifier(Modifier::BOLD);
+        }
+        let used = p.put(x, y, &row[i], area.right().saturating_sub(x), style);
+        hits.push((Rect::new(x, y, used, 1), Hit::Lane(i)));
+        x += used + 1;
+    }
+    app.hits.extend(hits);
 }
 
 /// Two grid rows fit in one terminal row, which keeps the dots square.
@@ -379,7 +458,16 @@ fn big_number(p: &mut Pen, x: u16, y: u16, digits: &str, style: Style) {
 }
 
 fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
-    let gap = u16::from(!app.cfg.compact);
+    // One spacing for all lanes, so that cards line up across them.
+    let tight = match app.cfg.density {
+        Density::Compact => true,
+        Density::Roomy => false,
+        Density::Auto => plan.lanes.iter().any(|(c, r)| {
+            let need = app.cols[*c].len() * usize::from(CARD_ROWS + 1);
+            need > usize::from(r.height.saturating_sub(2)) + 1
+        }),
+    };
+    let gap = u16::from(!tight);
     let step = CARD_ROWS + gap;
     let mut places: Vec<(usize, Rect)> = Vec::new();
     for &(c, r) in &plan.lanes {
@@ -395,14 +483,21 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
         } else {
             total
         };
-        let title = format!("{} {count}", app.labels.columns[c]);
+        let room = usize::from(r.width.saturating_sub(4));
+        let title = [app.labels.columns, app.labels.columns_short]
+            .map(|names| format!("{} {count}", names[c]))
+            .into_iter()
+            .reduce(|long, short| if width(&long) <= room { long } else { short })
+            .unwrap_or_default();
         p.frame(r, &title, style, c == app.col);
+        app.hits.push((r, Hit::Lane(c)));
         let inner = Rect {
             x: r.x + 1,
             y: r.y + 1,
             width: r.width.saturating_sub(2),
             height: r.height.saturating_sub(2),
         };
+        app.room[c] = usize::from((inner.height + gap) / step).max(1);
         if total == 0 {
             p.put(
                 inner.x + 1,
@@ -413,7 +508,7 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
             );
             continue;
         }
-        let room = usize::from((inner.height + gap) / step).max(1);
+        let room = app.room[c];
         let row = app.row(c);
         let top = &mut app.scroll[c];
         *top = (*top).min(total.saturating_sub(room)).min(row);
@@ -421,18 +516,17 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
             *top = row + 1 - room;
         }
         let top = *top;
-        for (n, &i) in app.cols[c].iter().skip(top).take(room).enumerate() {
-            let rect = Rect {
-                y: inner.y + n as u16 * step,
-                height: CARD_ROWS.min(inner.height),
-                ..inner
-            };
-            places.push((i, rect));
+        // One more than fits, cut at the frame, shows that the lane goes on.
+        for (n, &i) in app.cols[c].iter().skip(top).take(room + 1).enumerate() {
+            let y = inner.y + n as u16 * step;
+            let height = CARD_ROWS.min(inner.bottom().saturating_sub(y));
+            if height > 0 {
+                places.push((i, Rect { y, height, ..inner }));
+            }
         }
-        let hidden = total.saturating_sub(top + room);
-        if hidden > 0 && r.width > 12 {
-            let s = format!(" {} ", (app.labels.more_below)(hidden));
-            p.right(r.right() - 2, r.bottom() - 1, &[(&s, style)]);
+        let below = total.saturating_sub(top + room);
+        if top + below > 0 {
+            scroll_marks(p, app, r, &title, style, (top, below, room));
         }
     }
 
@@ -450,7 +544,8 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
     app.motion.aim(&targets, ms, slide);
 
     let mut on_the_way = Vec::new();
-    for (i, r) in &places {
+    let mut hits = Vec::new();
+    for (i, home) in &places {
         let pr = &app.board.prs[*i];
         let (spot, moving) = app
             .motion
@@ -459,76 +554,145 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
         let r = Rect {
             x: spot.x.max(0) as u16,
             y: spot.y.max(0) as u16,
-            ..*r
+            ..*home
         };
+        hits.push((*home, Hit::Card(pr.id.clone())));
+        if home.height > 1 {
+            let title = Rect::new(home.x, home.y + 1, home.width, 1);
+            hits.push((title, Hit::Open(pr.id.clone(), None)));
+        }
         if moving {
             on_the_way.push((pr, r));
         } else {
-            card(p, app, pr, r, false, now);
+            card(p, app, pr, r, false, tight, now);
         }
     }
     // The card that changed columns goes on top of those making room.
     on_the_way.sort_by_key(|(pr, _)| pr.moved_at);
     for (pr, r) in on_the_way {
-        card(p, app, pr, r, true, now);
+        card(p, app, pr, r, true, tight, now);
+    }
+    app.hits.extend(hits);
+}
+
+/// How many cards are hidden above and below, and a bar on the frame that
+/// shows where the visible ones are.
+fn scroll_marks(
+    p: &mut Pen,
+    app: &App,
+    r: Rect,
+    title: &str,
+    style: Style,
+    (above, below, room): (usize, usize, usize),
+) {
+    let g = if p.ascii { &ASCII } else { &FINE };
+    let track = usize::from(r.height.saturating_sub(2));
+    if track > 1 {
+        let total = above + room + below;
+        let thumb = (track * room / total).clamp(1, track - 1);
+        let most = track - thumb;
+        // The ends are kept for the ends: the bar touches them only there.
+        let at = match (above, below) {
+            (0, _) => 0,
+            (_, 0) => most,
+            _ => (most * above / (above + below))
+                .clamp(1.min(most), most.saturating_sub(1).max(1.min(most))),
+        };
+        for y in at..at + thumb {
+            p.put(r.right() - 1, r.y + 1 + y as u16, g.thumb, 1, style);
+        }
+    }
+    let l = app.labels;
+    if above > 0 {
+        let s = format!(" {} ", (l.more_above)(above));
+        // The name of the lane comes first where both do not fit.
+        if width(title) + width(&s) + 5 <= r.width.into() {
+            p.right(r.right() - 2, r.y, &[(&s, style)]);
+        }
+    }
+    if below > 0 {
+        let s = format!(" {} ", (l.more_below)(below));
+        if width(&s) + 4 <= r.width.into() {
+            p.right(r.right() - 2, r.bottom() - 1, &[(&s, style)]);
+        }
     }
 }
 
-fn card(p: &mut Pen, app: &App, pr: &Pr, r: Rect, moving: bool, now: Ts) {
+fn card(p: &mut Pen, app: &App, pr: &Pr, r: Rect, moving: bool, tight: bool, now: Ts) {
     let r = r.intersection(p.buf.area);
     let Some(column) = pr.column else { return };
+    if r.width < 3 {
+        return;
+    }
     let t = app.theme;
     let tone = t.fg(t.lane(column));
     let g = if p.ascii { &ASCII } else { &FINE };
     let lit = pr.moved_at + LIT_SECS > now;
-    let chosen = matches!(app.mode, Mode::Board | Mode::Hold { .. })
-        && app.col == column.index()
-        && app.chosen[app.col].as_ref() == Some(&pr.id);
+    let chosen = app.col == column.index() && app.chosen[app.col].as_ref() == Some(&pr.id);
     if moving || lit {
         p.clear(r);
     }
     let base = if lit { t.lit() } else { Style::new() };
-    let text = r.width.saturating_sub(2);
+    let text = r.width - 2;
     if lit && t.depth != Depth::None {
         for y in r.top()..r.bottom() {
-            p.put(
-                r.x + 1,
-                y,
-                &" ".repeat((r.width - 1).into()),
-                r.width - 1,
-                base,
-            );
+            let s = " ".repeat((r.width - 1).into());
+            p.put(r.x + 1, y, &s, r.width - 1, base);
         }
     }
     for y in r.top()..r.bottom() {
-        p.put(r.x, y, g.bar, 1, tone);
+        let bar = if tight && y == r.y { g.bar_top } else { g.bar };
+        p.put(r.x, y, bar, 1, tone);
     }
-    let on = |s: Style| base.patch(s);
-    let rows = [
-        (pr.repo_name().to_owned(), on(t.fg(Tone::Muted))),
-        (
-            format!("#{} {}", pr.number, pr.title),
-            if chosen { t.chosen() } else { base },
-        ),
-    ];
-    for (n, (s, style)) in rows.iter().enumerate() {
-        if (n as u16) < r.height {
-            p.put(r.x + 2, r.y + n as u16, s, text, *style);
-        }
+    p.put(
+        r.x + 2,
+        r.y,
+        pr.repo_name(),
+        text,
+        base.patch(t.fg(Tone::Muted)),
+    );
+    if r.height > 1 {
+        let style = if chosen { t.chosen() } else { base };
+        // The number is underlined like a link, because a click opens it.
+        let number = format!("#{}", pr.number);
+        let link = if app.cfg.mouse {
+            style.add_modifier(Modifier::UNDERLINED)
+        } else {
+            style
+        };
+        let used = p.put(r.x + 2, r.y + 1, &number, text, link);
+        let room = text.saturating_sub(used + 1);
+        let title = if width(&pr.title) > room.into() {
+            without_prefix(&pr.title)
+        } else {
+            &pr.title
+        };
+        p.put(
+            r.x + 2 + used,
+            r.y + 1,
+            &format!(" {title}"),
+            room + 1,
+            style,
+        );
     }
-    if r.height >= CARD_ROWS {
-        // The wait is what the order is based on, so it is never cut off.
+    if r.height > 2 {
         let line = card_line(pr, &app.local, now, app.labels);
         let y = r.y + 2;
-        match &line.wait {
-            Some(w) if width(w) + 6 <= text.into() => {
+        let style = base.patch(tone);
+        match (line.fitted(text.into()), &line.wait) {
+            (Some(s), _) => {
+                p.put(r.x + 2, y, &s, text, style);
+            }
+            // Only a name can be this long. The wait decides the order, so it
+            // stays whole.
+            (None, Some(w)) if width(w) + 6 <= text.into() => {
                 let tail = format!("{SEP}{w}");
                 let room = text - width(&tail) as u16;
-                let used = p.put(r.x + 2, y, &line.what, room, on(tone));
-                p.put(r.x + 2 + used, y, &tail, text - used, on(tone));
+                let used = p.put(r.x + 2, y, &line.short, room, style);
+                p.put(r.x + 2 + used, y, &tail, text - used, style);
             }
             _ => {
-                p.put(r.x + 2, y, &line.what, text, on(tone));
+                p.put(r.x + 2, y, &line.short, text, style);
             }
         }
     }
@@ -567,14 +731,20 @@ fn footer(p: &mut Pen, app: &App, area: Rect, now: Ts) {
 }
 
 type Styled = Vec<(String, Style)>;
+/// A line, and the address it opens.
+type Linked = (Styled, Option<String>);
 
 /// Help, one pull request, or the list of repositories, in place of the lanes.
-fn sheet(p: &mut Pen, app: &App, r: Rect, now: Ts) {
+fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
     let (l, t) = (app.labels, app.theme);
+    // The board behind it does not react to clicks.
+    app.hits.clear();
     let plain = Style::new();
     let muted = t.fg(Tone::Muted);
     let inner = r.width.saturating_sub(4);
     let mut lines: Vec<Styled> = Vec::new();
+    let mut links: Vec<Option<String>> = Vec::new();
+    let mut of = String::new();
     let mut top = 0;
     let (title, tone) = match &app.mode {
         Mode::Help => {
@@ -605,7 +775,8 @@ fn sheet(p: &mut Pen, app: &App, r: Rect, now: Ts) {
         }
         Mode::Detail { id, top: scroll } => {
             let Some(pr) = app.find(id) else { return };
-            lines = detail(app, pr, inner.into(), now);
+            (lines, links) = detail(app, pr, inner.into(), now).into_iter().unzip();
+            of.clone_from(id);
             let page = usize::from(r.height.saturating_sub(2));
             top = (*scroll).min(lines.len().saturating_sub(page));
             let tone = pr.column.map_or(Tone::Muted, |c| t.lane(c));
@@ -614,27 +785,42 @@ fn sheet(p: &mut Pen, app: &App, r: Rect, now: Ts) {
         _ => return,
     };
     p.frame(r, &title, t.fg(tone), true);
-    let rows = r.height.saturating_sub(2).into();
+    let rows: usize = r.height.saturating_sub(2).into();
+    let mut hits = Vec::new();
     for (n, line) in lines.iter().skip(top).take(rows).enumerate() {
+        if let Some(Some(url)) = links.get(top + n) {
+            let row = Rect::new(r.x + 1, r.y + 1 + n as u16, r.width.saturating_sub(2), 1);
+            hits.push((row, Hit::Open(of.clone(), Some(url.clone()))));
+        }
         let mut x = r.x + 2;
         let right = r.right().saturating_sub(2);
         for (s, style) in line {
             x += p.put(x, r.y + 1 + n as u16, s, right.saturating_sub(x), *style);
         }
     }
+    let below = lines.len().saturating_sub(top + rows);
+    if top + below > 0 {
+        scroll_marks(p, app, r, &title, t.fg(tone), (top, below, rows));
+    }
+    app.hits.extend(hits);
 }
 
-fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Styled> {
+fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
     let (l, t) = (app.labels, app.theme);
     let plain = Style::new();
     let muted = t.fg(Tone::Muted);
-    let mut out: Vec<Styled> = Vec::new();
+    let link = if app.cfg.mouse {
+        muted.add_modifier(Modifier::UNDERLINED)
+    } else {
+        muted
+    };
+    let mut out: Vec<Linked> = Vec::new();
     for s in wrap(&pr.title, w) {
-        out.push(vec![(s, plain.add_modifier(Modifier::BOLD))]);
+        out.push((vec![(s, plain.add_modifier(Modifier::BOLD))], None));
     }
-    out.push(vec![(pr.url.clone(), muted)]);
-    out.push(vec![]);
-    let field = |out: &mut Vec<Styled>, name: &str, value: String, style: Style| {
+    out.push((vec![(pr.url.clone(), link)], Some(pr.url.clone())));
+    out.push((vec![], None));
+    let field = |out: &mut Vec<Linked>, name: &str, value: String, style: Style| {
         let indent = 14.min(w / 2);
         for (n, s) in wrap(&value, w.saturating_sub(indent))
             .into_iter()
@@ -643,11 +829,11 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Styled> {
             let head = if n == 0 { name } else { "" };
             let head = fit(head, indent - 1, t.ascii);
             let pad = " ".repeat(indent - width(&head));
-            out.push(vec![(head + &pad, muted), (s, style)]);
+            out.push((vec![(head + &pad, muted), (s, style)], None));
         }
     };
     let tone = pr.column.map_or(Tone::Muted, |c| t.lane(c));
-    let line = card_line(pr, &app.local, now, l).joined(SEP);
+    let line = card_line(pr, &app.local, now, l).joined();
     field(&mut out, l.detail_state, line, t.fg(tone));
     let arrow = if t.ascii { "->" } else { "→" };
     let branch = format!("{} {arrow} {}", pr.branch, pr.base);
@@ -673,9 +859,9 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Styled> {
         field(&mut out, name, c.name.clone(), t.fg(Tone::Red));
         name = "";
     }
-    let section = |out: &mut Vec<Styled>, title: &str| {
-        out.push(vec![]);
-        out.push(vec![(title.to_owned(), t.fg(Tone::Yellow))]);
+    let section = |out: &mut Vec<Linked>, title: &str| {
+        out.push((vec![], None));
+        out.push((vec![(title.to_owned(), t.fg(Tone::Yellow))], None));
     };
     let notes: Vec<&Note> = d.threads.iter().chain(&d.comments).collect();
     if !notes.is_empty() {
@@ -692,20 +878,18 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Styled> {
                 None => format!("{head}  {path}"),
             };
         }
-        out.push(vec![(
-            format!("{head}{SEP}{}", text::span(now - n.at, l)),
-            muted,
-        )]);
+        let head = format!("{head}{SEP}{}", text::span(now - n.at, l));
+        out.push((vec![(head, link)], Some(n.url.clone())));
         for s in wrap(&n.excerpt, w.saturating_sub(2)) {
-            out.push(vec![(format!("  {s}"), plain)]);
+            out.push((vec![(format!("  {s}"), plain)], Some(n.url.clone())));
         }
     }
     if !d.followups.is_empty() {
         section(&mut out, l.detail_followups);
         for f in &d.followups {
-            out.push(vec![(f.author.clone(), muted)]);
+            out.push((vec![(f.author.clone(), link)], Some(f.url.clone())));
             for s in wrap(&f.excerpt, w.saturating_sub(2)) {
-                out.push(vec![(format!("  {s}"), plain)]);
+                out.push((vec![(format!("  {s}"), plain)], Some(f.url.clone())));
             }
         }
     }
@@ -715,12 +899,16 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Styled> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::app::Action;
     use crate::ui::app::tests::app;
     use crate::ui::motion::LENGTH_MS;
+    use crate::ui::theme::Theme;
     use crate::{demo, ui_labels};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    use ratatui::crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
     use std::sync::Arc;
 
     /// The screen as text, one string per row. Wide characters take two cells,
@@ -753,7 +941,7 @@ mod tests {
             "@you 全リポジトリ",
             "今日 2 本",
             "● たった今 更新",
-            "┌ 私の作業待ち 3 ",
+            "┏ 私の作業待ち 3 ",
             "┌ レビュー待ち 2 ",
             "┌ マージできる 2 ",
             "┌ マージ済み 今日 2 ",
@@ -763,7 +951,7 @@ mod tests {
             "mikaさん · 1日",
             "承認・CI成功 · 3時間",
             "別PRの宿題 1件",
-            "hjkl 移動  enter 詳細",
+            "jk 上下に送る  hl レーン",
             "q 終了",
         ] {
             assert!(all.contains(want), "{want}\n{all}");
@@ -827,18 +1015,177 @@ mod tests {
     }
 
     #[test]
-    fn narrow_terminals_get_fewer_lanes() {
-        let now = text::now();
-        let lanes = |w, h| plan(Rect::new(0, 0, w, h), 0).lanes.len();
+    fn the_layout_follows_the_window() {
+        let lanes = |w, h| plan(Rect::new(0, 0, w, h), 0, false).lanes.len();
+        for (w, h, want) in [
+            (130, 40, 4),
+            (100, 60, 4),
+            (82, 26, 4),
+            (80, 24, 4),
+            (79, 9, 4),
+            (82, 40, 4),
+            (60, 34, 4),
+            (78, 24, 1),
+            (60, 24, 1),
+            (43, 60, 1),
+            (24, 9, 1),
+        ] {
+            assert_eq!(lanes(w, h), want, "{w}x{h}");
+        }
+        let rows = |w, h| {
+            let mut y: Vec<u16> = plan(Rect::new(0, 0, w, h), 0, false)
+                .lanes
+                .iter()
+                .map(|(_, r)| r.y)
+                .collect();
+            y.dedup();
+            y.len()
+        };
         assert_eq!(
-            (lanes(80, 24), lanes(60, 40), lanes(60, 20), lanes(30, 40)),
-            (4, 4, 1, 1)
+            [rows(80, 24), rows(82, 40), rows(60, 34), rows(120, 60)],
+            [1, 2, 2, 1]
         );
-        let s = shot(&mut app(now), 40, 20, now, 0).join("\n");
-        assert!(
-            s.contains("私の作業待ち 3") && !s.contains("レビュー待ち 2"),
-            "{s}"
-        );
+    }
+
+    /// Representative windows, in both languages: every lane can be told
+    /// apart, and the reason on a card is never cut.
+    #[test]
+    fn names_and_reasons_stay_whole() {
+        let now = text::now();
+        for lang in ui_labels::codes() {
+            for (w, h) in [
+                (130, 40),
+                (100, 30),
+                (82, 26),
+                (80, 24),
+                (79, 30),
+                (82, 40),
+                (60, 34),
+                (44, 30),
+                (40, 20),
+                (24, 9),
+            ] {
+                let mut a = app(now);
+                a.labels = ui_labels::choose(Some(lang));
+                for c in 0..4 {
+                    a.col = c;
+                    let s = shot(&mut a, w, h, now, 0).join("\n");
+                    let shown = |i: usize| {
+                        let l = a.labels;
+                        [l.columns[i], l.columns_short[i], l.columns_tab[i]]
+                            .iter()
+                            .any(|n| s.contains(n))
+                    };
+                    assert!(shown(c), "{lang} {w}x{h} {c}\n{s}");
+                    if w >= 40 {
+                        assert!((0..4).all(shown), "{lang} {w}x{h}\n{s}");
+                    }
+                    assert!(w < 79 || !s.contains("… ·"), "{lang} {w}x{h}\n{s}");
+                }
+            }
+        }
+    }
+
+    /// The narrowest lane of a full board leaves 15 cells for a line. The
+    /// reason and the wait both fit there, whatever they are.
+    #[test]
+    fn every_reason_fits_the_narrowest_lane() {
+        use crate::classify::Reason::*;
+        let now = text::now();
+        let base = app(now).board.prs[0].clone();
+        for lang in ui_labels::codes() {
+            let l = ui_labels::choose(Some(lang));
+            for reason in [
+                Conflict,
+                CiFailed,
+                ChangesRequested,
+                OpenThreads,
+                OpenComments,
+                Behind,
+                Blocked,
+                NoReviewer,
+                RereviewNotRequested,
+                Draft,
+                AwaitingReview,
+                AwaitingRereview,
+                CiRunning,
+                CheckingMerge,
+                InMergeQueue,
+                Approved,
+                NoReviewNeeded,
+            ] {
+                for wait in [23 * 3_600, 260 * 86_400] {
+                    let mut pr = base.clone();
+                    pr.reason = Some(reason);
+                    pr.since = now - wait;
+                    let line = crate::digest::why(&pr, now, l);
+                    let s = line.fitted(15);
+                    let w = line.wait.as_deref().unwrap_or_default();
+                    assert!(
+                        s.as_ref().is_some_and(|s| s.contains(w)),
+                        "{lang} {reason:?} {s:?} {}",
+                        line.joined()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn too_small_says_so() {
+        let now = text::now();
+        for (w, h) in [(23, 20), (80, 8)] {
+            let s = shot(&mut app(now), w, h, now, 0).join("");
+            assert!(!s.contains("#142"), "{s}");
+            assert!(
+                s.contains(&ui_labels::choose(Some("ja")).too_small[..3]),
+                "{s}"
+            );
+        }
+    }
+
+    /// Dragging the edge of the window, in the middle of a slide too.
+    #[test]
+    fn resizing_keeps_the_choice() {
+        let now = text::now();
+        let mut a = long_lane(now);
+        let sizes = [(120, 30), (60, 34), (40, 12), (20, 5), (24, 9), (82, 40)];
+        shot(&mut a, 120, 30, now, 0);
+        for _ in 0..9 {
+            a.key(KeyEvent::from(KeyCode::Char('j')), now);
+        }
+        let id = a.chosen[0].clone().unwrap();
+        let number = format!("#{} ", a.find(&id).unwrap().number);
+        a.set_board(Arc::new(demo::scene(1, now, (*a.board).clone())), now);
+        for (n, (w, h)) in sizes.iter().cycle().take(18).enumerate() {
+            let s = shot(&mut a, *w, *h, now, 100 * n as u64).join("\n");
+            assert_eq!(a.chosen[0].as_ref(), Some(&id));
+            if *w >= 24 && n > 12 {
+                assert!(s.contains(&number), "{w}x{h}\n{s}");
+            }
+        }
+    }
+
+    /// With one lane on the screen a card that leaves cannot be followed, so
+    /// the name of the lane it went to lights up.
+    #[test]
+    fn one_lane_shows_where_a_card_went() {
+        let now = text::now();
+        let mut a = app(now);
+        a.theme = Theme {
+            depth: Depth::True,
+            ..a.theme
+        };
+        let looks = |a: &mut App, now| {
+            let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+            term.draw(|f| draw(f, a, now, 0)).unwrap();
+            let tab = a.hits.iter().find(|(_, h)| *h == Hit::Lane(1)).unwrap().0;
+            term.backend().buffer()[(tab.x, tab.y)].style()
+        };
+        let before = looks(&mut a, now);
+        a.set_board(Arc::new(demo::scene(1, now, (*a.board).clone())), now);
+        assert_ne!(looks(&mut a, now), before);
+        assert_eq!(looks(&mut a, now + LIT_SECS + 1), before);
     }
 
     #[test]
@@ -891,9 +1238,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn long_lanes_scroll_with_the_choice() {
-        let now = text::now();
+    /// 43 cards in the first lane.
+    fn long_lane(now: Ts) -> App {
         let mut a = app(now);
         let mut b = (*a.board).clone();
         let base = b.prs[0].clone();
@@ -906,14 +1252,139 @@ mod tests {
         }
         a.set_board(Arc::new(b), now);
         a.slide = false;
+        a
+    }
+
+    #[test]
+    fn long_lanes_scroll_with_the_choice() {
+        let now = text::now();
+        let mut a = long_lane(now);
+        let s = shot(&mut a, 120, 30, now, 0).join("\n");
+        let hidden = 43 - a.room[0];
         assert!(
-            shot(&mut a, 120, 30, now, 0)
-                .join("\n")
-                .contains("あと38件")
+            s.contains(&format!("↓{hidden}件")) && !s.contains('↑'),
+            "{s}"
         );
         a.key(KeyEvent::from(KeyCode::Char('G')), now);
         let s = shot(&mut a, 120, 30, now, 0).join("\n");
-        assert!(s.contains("#33 ") && !s.contains("#142"), "{s}");
+        assert!(
+            s.contains(&format!("↑{hidden}件")) && !s.contains('↓'),
+            "{s}"
+        );
+        assert!(!s.contains("#142"), "{s}");
+    }
+
+    fn at(kind: MouseEventKind, (x, y): (u16, u16)) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    const CLICK: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+
+    /// One card per notch, and the choice only moves when it must.
+    #[test]
+    fn the_wheel_moves_the_view() {
+        let now = text::now();
+        let mut a = long_lane(now);
+        shot(&mut a, 120, 30, now, 0);
+        for _ in 0..2 {
+            a.key(KeyEvent::from(KeyCode::Char('j')), now);
+        }
+        let id = a.chosen[0].clone();
+        for n in 1..=2 {
+            a.mouse(at(MouseEventKind::ScrollDown, (5, 10)), n * 100);
+            // Part of the same notch.
+            a.mouse(at(MouseEventKind::ScrollDown, (5, 10)), n * 100 + 5);
+            shot(&mut a, 120, 30, now, n * 100);
+            assert_eq!(a.scroll[0], n as usize);
+            assert_eq!(a.chosen[0], id);
+        }
+        a.mouse(at(MouseEventKind::ScrollDown, (5, 10)), 300);
+        shot(&mut a, 120, 30, now, 300);
+        assert_eq!(a.scroll[0], 3);
+        assert_ne!(a.chosen[0], id);
+        for n in 0..60 {
+            a.mouse(at(MouseEventKind::ScrollDown, (5, 10)), 400 + n * 100);
+            shot(&mut a, 120, 30, now, 400 + n * 100);
+        }
+        assert_eq!(a.scroll[0], 43 - a.room[0]);
+        // Elsewhere, the lane under the pointer is the one that moves.
+        a.mouse(at(MouseEventKind::ScrollUp, (40, 10)), 9_000);
+        assert_eq!(a.col, 1);
+    }
+
+    #[test]
+    fn a_click_on_the_title_opens_the_pull_request() {
+        let now = text::now();
+        for (w, h) in [(120, 30), (80, 24), (60, 34), (40, 20)] {
+            let mut a = app(now);
+            a.key(KeyEvent::from(KeyCode::Char('j')), now);
+            let s = shot(&mut a, w, h, now, 0);
+            let pr = a
+                .board
+                .prs
+                .iter()
+                .find(|p| p.number == 142)
+                .unwrap()
+                .clone();
+            let (y, x) = s
+                .iter()
+                .enumerate()
+                .find_map(|(y, r)| r.find("#142").map(|b| (y, width(&r[..b]))))
+                .unwrap();
+            let (x, y) = (x as u16, y as u16);
+            // The line above only chooses the card.
+            assert!(a.mouse(at(CLICK, (x, y - 1)), 0).is_none());
+            assert_eq!(a.chosen[0].as_ref(), Some(&pr.id));
+            let Some(Action::Open(url)) = a.mouse(at(CLICK, (x + 6, y)), 0) else {
+                panic!("{w}x{h}");
+            };
+            assert_eq!(url, pr.url);
+            // Outside of everything, nothing.
+            assert!(a.mouse(at(CLICK, (0, 0)), 0).is_none());
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_name_changes_the_lane() {
+        let now = text::now();
+        let mut a = app(now);
+        let s = shot(&mut a, 60, 20, now, 0);
+        let y = s.iter().position(|r| r.contains("マージできる")).unwrap();
+        let x = width(&s[y][..s[y].find("マージできる").unwrap()]);
+        a.mouse(at(CLICK, (x as u16, y as u16)), 0);
+        assert_eq!(a.col, 2);
+    }
+
+    /// In the sheet the address and each comment lead to their own place.
+    #[test]
+    fn a_click_in_the_sheet_opens_that_comment() {
+        let now = text::now();
+        let mut a = app(now);
+        a.key(KeyEvent::from(KeyCode::Enter), now);
+        let s = shot(&mut a, 100, 30, now, 0);
+        let row = |want: &str| s.iter().position(|r| r.contains(want)).unwrap() as u16;
+        let note = row("src/search/filter.ts:24");
+        let Some(Action::Open(url)) = a.mouse(at(CLICK, (20, note)), 0) else {
+            panic!();
+        };
+        assert!(url.contains("/pull/142#"), "{url}");
+        assert!(matches!(a.mode, Mode::Detail { .. }));
+        // The board behind the sheet does not react, nor does the rest of it.
+        for y in (0..30).filter(|&y| s[usize::from(y)].contains("example")) {
+            for x in [0, 99] {
+                assert!(a.mouse(at(CLICK, (x, y)), 0).is_none());
+            }
+        }
+        a.mode = Mode::Help;
+        shot(&mut a, 100, 30, now, 0);
+        for (x, y) in (0..100).flat_map(|x| (0..30).map(move |y| (x, y))) {
+            assert!(a.mouse(at(CLICK, (x, y)), 0).is_none());
+        }
     }
 
     #[test]

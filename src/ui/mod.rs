@@ -14,6 +14,8 @@ use app::{Action, App};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::crossterm::execute;
+#[cfg(not(windows))]
+use ratatui::crossterm::style::Print;
 use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate, SetTitle};
 use std::io::{self, IsTerminal};
 use std::process::{Command, Stdio};
@@ -148,7 +150,7 @@ fn screen(
     rx: Receiver<Signal>,
 ) -> Result<(), String> {
     let fail = |e: io::Error| e.to_string();
-    let mut term = ratatui::try_init().map_err(fail)?;
+    let mut term = enter(app.cfg.mouse).map_err(fail)?;
     let _ = execute!(io::stdout(), SetTitle("prlane"));
     let keys = tx.clone();
     std::thread::spawn(move || {
@@ -164,8 +166,37 @@ fn screen(
     #[cfg(not(unix))]
     drop(tx);
     let result = events(&mut term, &mut app, &mut outside, &rx);
-    ratatui::restore();
+    leave();
     result.map_err(fail)
+}
+
+/// Clicks and the wheel, without the flood of events for every movement.
+const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
+const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
+
+fn enter(mouse: bool) -> io::Result<DefaultTerminal> {
+    let term = ratatui::try_init()?;
+    if mouse {
+        // A crash must not leave the terminal catching clicks.
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            leave();
+            before(info);
+        }));
+        #[cfg(windows)]
+        execute!(io::stdout(), event::EnableMouseCapture)?;
+        #[cfg(not(windows))]
+        execute!(io::stdout(), Print(MOUSE_ON))?;
+    }
+    Ok(term)
+}
+
+fn leave() {
+    #[cfg(windows)]
+    let _ = execute!(io::stdout(), event::DisableMouseCapture);
+    #[cfg(not(windows))]
+    let _ = execute!(io::stdout(), Print(MOUSE_OFF));
+    ratatui::restore();
 }
 
 /// Leaves the terminal usable when the window closes or `kill` is sent.
@@ -227,6 +258,13 @@ fn events(
                         return Ok(());
                     }
                 }
+                Signal::Terminal(Event::Mouse(m)) => {
+                    if let Some(a) = app.mouse(m, ms(&clock))
+                        && !act(term, app, outside, a)?
+                    {
+                        return Ok(());
+                    }
+                }
                 Signal::Terminal(_) => {}
             }
             signal = rx.try_recv().ok();
@@ -249,10 +287,10 @@ fn act(
     let now = text::now();
     match action {
         Action::Quit => return Ok(false),
-        Action::Suspend => suspend(term)?,
+        Action::Suspend => suspend(term, app.cfg.mouse)?,
         Action::Refresh => outside.refresh(),
         Action::Open(url) => {
-            if let Err(url) = open(&url) {
+            if let Err(url) = open(&url, &app.board.host) {
                 app.say((app.labels.cannot_open)(&url), now);
             }
         }
@@ -273,21 +311,42 @@ fn act(
 }
 
 #[cfg(unix)]
-fn suspend(term: &mut DefaultTerminal) -> io::Result<()> {
-    ratatui::restore();
+fn suspend(term: &mut DefaultTerminal, mouse: bool) -> io::Result<()> {
+    leave();
     signal_hook::low_level::emulate_default_handler(signal_hook::consts::SIGTSTP)?;
-    *term = ratatui::try_init()?;
+    *term = enter(mouse)?;
     term.clear()
 }
 
 #[cfg(not(unix))]
-fn suspend(_: &mut DefaultTerminal) -> io::Result<()> {
+fn suspend(_: &mut DefaultTerminal, _: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Hands a web address, and nothing else, to the system.
-fn open(url: &str) -> Result<(), String> {
-    if !url.starts_with("https://") || url.contains(|c: char| c.is_whitespace() || c == '"') {
+/// Only a pull request, or a place on its page, on the host in use.
+fn is_pull_request(url: &str, host: &str) -> bool {
+    let plain = |s: &str, more: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || more.contains(c))
+    };
+    let Some(path) = url
+        .strip_prefix("https://")
+        .and_then(|u| u.strip_prefix(host))
+        .and_then(|u| u.strip_prefix('/'))
+    else {
+        return false;
+    };
+    let (path, place) = path.split_once('#').unwrap_or((path, "x"));
+    let parts: Vec<&str> = path.split('/').collect();
+    plain(place, "-_")
+        && matches!(parts[..], [owner, repo, "pull", n]
+            if plain(owner, "-_") && plain(repo, "-_.") && n.parse::<u32>().is_ok())
+}
+
+/// Hands the address of a pull request, and nothing else, to the system.
+fn open(url: &str, host: &str) -> Result<(), String> {
+    if !is_pull_request(url, host) {
         return Err(url.to_owned());
     }
     let programs: &[&[&str]] = if cfg!(target_os = "macos") {
@@ -312,4 +371,39 @@ fn open(url: &str) -> Result<(), String> {
         }
     }
     Err(url.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pull_requests_open() {
+        let ok = |u: &str| is_pull_request(u, "github.com");
+        assert!(ok("https://github.com/example/web-app/pull/142"));
+        assert!(ok(
+            "https://github.com/example/web.app/pull/1#discussion_r12"
+        ));
+        assert!(ok(
+            "https://github.com/example/a/pull/1#pullrequestreview-9"
+        ));
+        for bad in [
+            "http://github.com/example/web-app/pull/142",
+            "https://github.com.evil.example/a/b/pull/1",
+            "https://evil.example/https://github.com/a/b/pull/1",
+            "https://github.com/a/b/issues/1",
+            "https://github.com/a/b/pull/1/files",
+            "https://github.com/a/b/pull/x",
+            "https://github.com/a/b/pull/1?x=$(id)",
+            "https://github.com/a/b/pull/1#\" & calc",
+            "file:///etc/passwd",
+            "",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+        assert!(is_pull_request(
+            "https://git.example.jp/a/b/pull/1",
+            "git.example.jp"
+        ));
+    }
 }

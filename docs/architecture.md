@@ -87,6 +87,30 @@ The loop sleeps until a key, news, or the next thing that changes by itself, suc
 
 `ui/motion.rs` remembers where each card is drawn. When the data changes, a card sets off from there and arrives after 0.9 seconds on the curve `cubic-bezier(.3, 0, .1, 1)`. If the target changes on the way, it turns without a jump. Positions are whole cells, so a card moves in small steps, not in pixels. Scrolling, choosing, and resizing never animate.
 
+### Size
+
+`plan` in `ui/draw.rs` fits the lanes to the window. The numbers come from looking at real boards.
+
+| Window | Layout | Why |
+| --- | --- | --- |
+| 100 columns or more | Four lanes | |
+| 79 to 99 columns | Four lanes, or two by two from 36 rows | A lane of 19 cells is the narrowest where every reason and its age fit uncut, which a test checks for all reasons and languages |
+| 44 to 78 columns, 30 rows or more | Two by two | Each lane still shows about four cards |
+| Smaller | One lane under the names of all four | Two by two would show one or two cards per lane |
+| Under 24 by 9 | A short notice | |
+
+The big number needs 22 rows and 44 columns, and is one line otherwise. Cards touch each other when a lane would not fit all of them with a blank line between. A lane that goes on shows part of the next card, a count on the frame, and a bar.
+
+Text that does not fit is chosen, not cut. `Line::fitted` tries the full reason, then without side notes, then the short wording, and gives up the age last because it explains the order. Titles lose a prefix such as `fix(search):` before they lose their end.
+
+With one lane, a card that leaves cannot be followed with the eye. The name of the lane it went to lights up for as long as a moved card does.
+
+### Mouse
+
+The board asks the terminal for clicks and the wheel (modes 1000 and 1006), not for movement. Links that the terminal itself opens (OSC 8) would keep text selection as it is, but Terminal on a Mac does not know them, most others want a modifier key, and the wheel would still be missing. The price is that selecting text needs a key held down, so `mouse` can be turned off.
+
+Only `https://` addresses of a pull request on the host in use are handed to the system.
+
 Colors are 24-bit where the terminal says so and the closest of 256 otherwise.
 
 ## Words

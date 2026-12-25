@@ -11,6 +11,10 @@ mod ja;
 pub struct Labels {
     // Board
     pub columns: [&'static str; 4],
+    /// At most 12 cells each, for narrow lanes.
+    pub columns_short: [&'static str; 4],
+    /// At most 8 cells each, for the row of names above a single lane.
+    pub columns_tab: [&'static str; 4],
     pub month_merged: &'static str,
     pub all_repos: &'static str,
     pub excluded_count: fn(usize) -> String,
@@ -22,7 +26,9 @@ pub struct Labels {
     pub retry_in: fn(&str) -> String,
     pub slowed_down: fn(&str) -> String,
     pub empty_column: &'static str,
+    pub more_above: fn(usize) -> String,
     pub more_below: fn(usize) -> String,
+    pub density: [&'static str; 3],
     pub too_small: &'static str,
 
     // Durations
@@ -69,6 +75,9 @@ pub struct Labels {
     pub on_hold: &'static str,
     pub on_hold_for: fn(&str) -> String,
     pub followups: fn(usize) -> String,
+
+    /// The same in at most 14 cells, for narrow lanes.
+    pub short: Short,
 
     // Keys, shown as (key, what it does)
     pub footer: &'static [(&'static str, &'static str)],
@@ -146,7 +155,8 @@ pub struct Labels {
     pub cli_config_exclude: &'static str,
     pub cli_config_include: &'static str,
     pub cli_config_animation: &'static str,
-    pub cli_config_compact: &'static str,
+    pub cli_config_mouse: &'static str,
+    pub cli_config_density: &'static str,
     pub cli_config_ascii: &'static str,
     pub cli_config_lang: &'static str,
     pub cli_doctor: &'static str,
@@ -173,6 +183,24 @@ pub struct Labels {
     pub doctor_ok: &'static str,
     pub doctor_tight: &'static str,
     pub doctor_data: fn(&str) -> String,
+}
+
+pub struct Short {
+    pub conflict: &'static str,
+    pub changes_requested: &'static str,
+    pub comments: fn(usize) -> String,
+    pub behind: &'static str,
+    pub blocked: &'static str,
+    pub no_reviewer: &'static str,
+    pub rereview_not_requested: &'static str,
+    pub rereview: &'static str,
+    pub details_missing: &'static str,
+    pub checking_merge: &'static str,
+    pub parent_first: fn(u32) -> String,
+    pub in_merge_queue: &'static str,
+    pub approved: &'static str,
+    pub no_review_needed: &'static str,
+    pub followups: fn(usize) -> String,
 }
 
 impl std::fmt::Debug for Labels {

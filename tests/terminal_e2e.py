@@ -25,6 +25,7 @@ import unicodedata
 from fake_github import FakeGithub
 
 LEAVE = b"\x1b[?1049l"
+MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h", b"\x1b[?1000l"
 
 
 class Screen:
@@ -46,7 +47,7 @@ class Screen:
                 except OSError:
                     return
 
-    def text(self):
+    def lines(self):
         """What is on the screen. The board draws only cells that changed, so
         the output has to be played back to be read."""
         row, col, cells = 0, 0, {}
@@ -64,7 +65,10 @@ class Screen:
         for (r, c), char in sorted(cells.items()):
             line = lines.get(r, "")
             lines[r] = line + " " * (c - 1 - len(line)) + char
-        return "\n".join(lines[r] for r in sorted(lines))
+        return [(r, lines[r]) for r in sorted(lines)]
+
+    def text(self):
+        return "\n".join(line for _, line in self.lines())
 
     def wait(self, what, seconds=12):
         end = time.time() + seconds
@@ -76,6 +80,20 @@ class Screen:
 
     def press(self, keys):
         os.write(self.fd, keys.encode())
+
+    def resize(self, rows, cols):
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        os.kill(self.pid, signal.SIGWINCH)
+
+    def click(self, what):
+        """Presses the left button on the first place that shows `what`."""
+        for y, line in self.lines():
+            if what in line:
+                x = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1
+                        for c in line[:line.index(what)]) + 1
+                self.press(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m")
+                return
+        raise AssertionError(f"nothing to click: {what!r}\n{self.text()}")
 
     def written(self, seconds):
         """How many bytes the program writes in that time."""
@@ -140,7 +158,7 @@ def signals_restore_the_terminal(c):
         s = c.open()
         s.wait("Sample change")
         os.kill(s.pid, sig)
-        assert s.ended() == 0 and LEAVE in s.raw
+        assert s.ended() == 0 and LEAVE in s.raw and MOUSE_OFF in s.raw
 
 
 def two_boards_share_one_fetcher(c):
@@ -189,6 +207,46 @@ def exclusion_is_saved_and_undone(c):
     s.wait("In review 3")
     s.press("q")
     s.ended()
+
+
+def a_click_opens_the_pull_request(c):
+    bin_dir, seen = os.path.join(c.home, "bin"), os.path.join(c.home, "opened")
+    os.mkdir(bin_dir)
+    for name in ("xdg-open", "open"):
+        path = os.path.join(bin_dir, name)
+        with open(path, "w") as f:
+            f.write(f'#!/bin/sh\nprintf %s "$1" > "{seen}"\n')
+        os.chmod(path, 0o755)
+    c.env["PATH"] = bin_dir + ":" + c.env["PATH"]
+    s = c.open()
+    s.wait("Sample change number 2")
+    s.click("#2 ")
+    end = time.time() + 5
+    while not os.path.exists(seen) or not os.path.getsize(seen):
+        assert time.time() < end, "nothing opened"
+        s.read(0.1)
+    assert re.fullmatch(r"https://github\.com/[^/]+/[^/]+/pull/2", open(seen).read())
+    s.press("q")
+    assert s.ended() == 0
+    assert MOUSE_ON in s.raw and s.raw.rfind(MOUSE_OFF) > s.raw.rfind(MOUSE_ON)
+    # Turned off, the terminal keeps its own way to select text.
+    assert c.run("config", "--mouse", "off").returncode == 0
+    s = c.open()
+    s.wait("Sample change number 2")
+    s.press("q")
+    assert s.ended() == 0 and MOUSE_ON not in s.raw
+
+
+def the_window_can_change_at_any_time(c):
+    s = c.open()
+    s.wait("Sample change number 1")
+    for rows, cols, want in [(34, 60, "In review"), (12, 40, "Review 3"), (5, 20, "Please"),
+                             (9, 24, "Work 0"), (24, 80, "In review"), (40, 130, "In review")]:
+        s.raw = b""
+        s.resize(rows, cols)
+        s.wait(want, 5)
+    s.press("q")
+    assert s.ended() == 0
 
 
 def status_never_asks_github(c):
@@ -264,7 +322,8 @@ def demo_needs_no_network(c):
 
 CASES = [
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
-    offline_keeps_the_last_board, exclusion_is_saved_and_undone, status_never_asks_github,
+    offline_keeps_the_last_board, exclusion_is_saved_and_undone, a_click_opens_the_pull_request,
+    the_window_can_change_at_any_time, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, demo_needs_no_network,
 ]

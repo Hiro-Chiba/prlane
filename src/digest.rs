@@ -360,95 +360,156 @@ pub fn people(v: &[Who], l: &Labels) -> String {
 #[derive(Debug, PartialEq)]
 pub struct Line {
     pub what: String,
+    /// Other things going on.
+    pub also: Vec<String>,
     pub wait: Option<String>,
-}
-
-impl Line {
-    pub fn joined(&self, sep: &str) -> String {
-        match &self.wait {
-            Some(w) => format!("{}{sep}{w}", self.what),
-            None => self.what.clone(),
-        }
-    }
+    /// `what` in a few cells.
+    pub short: String,
 }
 
 pub const SEP: &str = " · ";
 
+impl Line {
+    pub fn joined(&self) -> String {
+        let mut parts = vec![self.what.as_str()];
+        parts.extend(self.also.iter().map(String::as_str));
+        parts.extend(self.wait.as_deref());
+        parts.join(SEP)
+    }
+
+    /// The most that fits without being cut. The side notes go first, then the
+    /// long wording, then the dot, and the wait last, since it explains the
+    /// order of the cards.
+    pub fn fitted(&self, max: usize) -> Option<String> {
+        let wait = self.wait.as_deref();
+        let pair = |s: &str| match wait {
+            Some(w) => format!("{s}{SEP}{w}"),
+            None => s.to_owned(),
+        };
+        [
+            self.joined(),
+            pair(&self.what),
+            pair(&self.short),
+            pair(&self.short).replace(SEP, " "),
+            self.what.clone(),
+            self.short.clone(),
+        ]
+        .into_iter()
+        .find(|s| text::width(s) <= max)
+    }
+}
+
 pub fn why(pr: &Pr, now: Ts, l: &Labels) -> Line {
+    let short = &l.short;
+    let same = |s: &str| (s.to_owned(), s.to_owned());
+    let two = |long: &str, brief: &str| (long.to_owned(), brief.to_owned());
     let Some(reason) = pr.reason else {
+        let (what, short) = same(l.loading);
         return Line {
-            what: l.loading.to_owned(),
+            what,
+            also: vec![],
             wait: None,
+            short,
         };
     };
     let blank = Detail::default();
     let d = pr.detail.as_ref().unwrap_or(&blank);
-    let mut what = match reason {
-        Reason::Conflict => l.conflict.to_owned(),
+    let (what, brief) = match reason {
+        Reason::Conflict => two(l.conflict, short.conflict),
         Reason::CiFailed => match pr.failed_checks.as_slice() {
-            [] => l.ci_failed.to_owned(),
-            [one] => (l.ci_failed_one)(&one.name),
-            many => (l.ci_failed_many)(many.len()),
+            [] => same(l.ci_failed),
+            [one] => ((l.ci_failed_one)(&one.name), l.ci_failed.to_owned()),
+            many => ((l.ci_failed_many)(many.len()), l.ci_failed.to_owned()),
         },
         Reason::ChangesRequested if d.threads.is_empty() => {
-            if d.blockers.is_empty() {
+            let long = if d.blockers.is_empty() {
                 l.changes_requested.to_owned()
             } else {
                 (l.changes_requested_by)(&people(&d.blockers, l))
-            }
+            };
+            (long, short.changes_requested.to_owned())
         }
         Reason::ChangesRequested | Reason::OpenThreads => {
-            if d.threads_truncated {
-                (l.threads_or_more)(d.threads.len())
+            let n = d.threads.len();
+            let long = if d.threads_truncated {
+                (l.threads_or_more)(n)
             } else {
-                (l.threads)(d.threads.len())
-            }
+                (l.threads)(n)
+            };
+            (long, (short.comments)(n))
         }
-        Reason::OpenComments => (l.comments)(d.comments.len()),
-        Reason::Behind => l.behind.to_owned(),
-        Reason::Blocked => l.blocked.to_owned(),
-        Reason::NoReviewer => l.no_reviewer.to_owned(),
-        Reason::RereviewNotRequested => l.rereview_not_requested.to_owned(),
-        Reason::Draft => l.draft.to_owned(),
+        Reason::OpenComments => {
+            let n = d.comments.len();
+            ((l.comments)(n), (short.comments)(n))
+        }
+        Reason::Behind => two(l.behind, short.behind),
+        Reason::Blocked => two(l.blocked, short.blocked),
+        Reason::NoReviewer => two(l.no_reviewer, short.no_reviewer),
+        Reason::RereviewNotRequested => two(l.rereview_not_requested, short.rereview_not_requested),
+        Reason::Draft => same(l.draft),
         Reason::AwaitingReview | Reason::AwaitingRereview if d.missing => {
-            l.details_missing.to_owned()
+            two(l.details_missing, short.details_missing)
         }
-        Reason::AwaitingReview => people(&d.pending, l),
-        Reason::AwaitingRereview => (l.rereview_by)(&people(&d.pending, l)),
-        Reason::CiRunning if d.approvals.is_empty() => l.ci_running.to_owned(),
-        Reason::CiRunning => l.approved_ci_running.to_owned(),
-        Reason::CheckingMerge => l.checking_merge.to_owned(),
-        Reason::ParentOpen => (l.parent_first)(pr.parent.unwrap_or(0)),
-        Reason::InMergeQueue => l.in_merge_queue.to_owned(),
-        Reason::Approved if pr.ci == Ci::None => l.approved_no_ci.to_owned(),
-        Reason::Approved => l.approved.to_owned(),
-        Reason::NoReviewNeeded => l.no_review_needed.to_owned(),
-        Reason::Merged => pr.merged_at.map(text::hm).unwrap_or_default(),
+        Reason::AwaitingReview => same(&people(&d.pending, l)),
+        Reason::AwaitingRereview => (
+            (l.rereview_by)(&people(&d.pending, l)),
+            short.rereview.to_owned(),
+        ),
+        Reason::CiRunning if d.approvals.is_empty() => same(l.ci_running),
+        Reason::CiRunning => two(l.approved_ci_running, l.ci_running),
+        Reason::CheckingMerge => two(l.checking_merge, short.checking_merge),
+        Reason::ParentOpen => {
+            let n = pr.parent.unwrap_or(0);
+            ((l.parent_first)(n), (short.parent_first)(n))
+        }
+        Reason::InMergeQueue => two(l.in_merge_queue, short.in_merge_queue),
+        Reason::Approved if pr.ci == Ci::None => two(l.approved_no_ci, short.approved),
+        Reason::Approved => two(l.approved, short.approved),
+        Reason::NoReviewNeeded if pr.ci == Ci::None => two(l.no_review_needed, l.no_review_needed),
+        Reason::NoReviewNeeded => two(l.no_review_needed, short.no_review_needed),
+        Reason::Merged => same(&pr.merged_at.map(text::hm).unwrap_or_default()),
     };
-    let mut add = |s: &str| {
-        what.push_str(SEP);
-        what.push_str(s);
-    };
+    let mut also: Vec<&str> = Vec::new();
     for r in &pr.also {
         match r {
-            Reason::Conflict => add(l.conflict),
-            Reason::CiFailed => add(l.ci_failed),
-            Reason::ChangesRequested => add(l.changes_requested),
+            Reason::Conflict => also.push(l.conflict),
+            Reason::CiFailed => also.push(l.ci_failed),
+            Reason::ChangesRequested => also.push(l.changes_requested),
             // Already said by the count, or by the request for changes.
-            Reason::OpenThreads if reason == Reason::ChangesRequested => {}
-            Reason::OpenThreads if pr.also.contains(&Reason::ChangesRequested) => {}
-            Reason::OpenThreads => add(l.also_threads),
-            Reason::OpenComments => add(l.also_comments),
-            Reason::CiRunning => add(l.ci_running),
+            Reason::OpenThreads
+                if reason == Reason::ChangesRequested
+                    || pr.also.contains(&Reason::ChangesRequested) => {}
+            Reason::OpenThreads => also.push(l.also_threads),
+            Reason::OpenComments => also.push(l.also_comments),
+            Reason::CiRunning => also.push(l.ci_running),
             _ => {}
         }
     }
     if reason == Reason::Approved && d.pushed_after_approval {
-        add(l.pushed_after_approval);
+        also.push(l.pushed_after_approval);
     }
     Line {
         what,
+        also: also.into_iter().map(str::to_owned).collect(),
         wait: (reason != Reason::Merged).then(|| text::span(now - pr.since, l)),
+        short: brief,
+    }
+}
+
+/// Leaves out a prefix such as `fix(search): `, which fills a narrow card
+/// without telling much.
+pub fn without_prefix(title: &str) -> &str {
+    let kind = title
+        .find(|c: char| !c.is_ascii_lowercase())
+        .unwrap_or(title.len());
+    let rest = &title[kind..];
+    let rest = match rest.strip_prefix('(') {
+        Some(r) => r.split_once(')').map_or("", |(_, r)| r),
+        None => rest,
+    };
+    match rest.strip_prefix('!').unwrap_or(rest).strip_prefix(": ") {
+        Some(r) if (2..=10).contains(&kind) && !r.trim().is_empty() => r.trim_start(),
+        _ => title,
     }
 }
 
@@ -499,6 +560,24 @@ mod tests {
         ]}}));
         assert_eq!(d.threads.len(), 2);
         assert_eq!(d.threads[1].excerpt, "まだです");
+    }
+
+    #[test]
+    fn prefix_goes_only_when_it_is_one() {
+        for (title, want) in [
+            ("fix(search): keep the order", "keep the order"),
+            ("feat!: drop the old flag", "drop the old flag"),
+            ("refactor(ui)!: 画面を分ける", "画面を分ける"),
+            ("ci: Compare", "Compare"),
+            ("Fix: keep", "Fix: keep"),
+            ("fix", "fix"),
+            ("fix(search)", "fix(search)"),
+            ("fix(: x", "fix(: x"),
+            ("検索: 直す", "検索: 直す"),
+            ("see https://example.com", "see https://example.com"),
+        ] {
+            assert_eq!(without_prefix(title), want);
+        }
     }
 
     #[test]
