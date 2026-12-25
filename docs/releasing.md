@@ -34,7 +34,7 @@ Dependabot proposes crate, GitHub Actions, and toolchain updates each month, at 
 
 ## Before every release
 
-- `assets/demo.gif` exists. Both READMEs show it, and the workflow stops without it.
+- `assets/demo.gif` and `assets/narrow.gif` exist. Both READMEs show them, and the workflow stops without them.
 - The checks in [Testing](testing.md) pass, including the terminal suite.
 - `prlane doctor` on a real account shows costs close to the table in [Architecture](architecture.md#fetching).
 - `cargo package --list` shows nothing unexpected.
@@ -52,7 +52,7 @@ Wait for the checks and all four builds, then approve the `release` environment.
 
 While the repository is private, CI runs on Linux only to save minutes. Run it by hand on every system with `gh workflow run ci.yml`.
 
-1. Add `assets/demo.gif`, set the date in `CHANGELOG.md`, and wait for CI on `main`.
+1. Record the images again with `assets/record.sh` if the screen changed, set the date in `CHANGELOG.md`, and wait for CI on `main`.
 2. Publish by hand: `cargo login`, then `cargo publish --locked`. A published version can never be replaced.
 3. Make the repository public. The images and links in the READMEs work from then on.
 4. Add the trusted publisher and the `release` environment as described above.

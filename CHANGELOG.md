@@ -4,6 +4,25 @@ Notable changes to prlane are recorded here.
 
 ## [Unreleased]
 
+### Added
+
+- `d` settles follow-ups in the details as well, where they can be read.
+- The details name the lane, and not only by color.
+
+### Changed
+
+- The details begin with the state and the reviews, and end with the address.
+- Excerpts of comments begin and end with a sentence, and words are no longer broken at the end of a line.
+- Excerpts leave out the signature of a coding agent.
+- The big number stands still while something other than the board is open.
+- The footer of the board says that `j` and `k` choose a card.
+
+### Fixed
+
+- Scrolling past the end of the details no longer has to be taken back.
+- The details no longer count hidden lines as if they were comments.
+- The repository of a card that just moved is easier to read.
+
 ## [0.1.0] - 2026-12-26
 
 First release.

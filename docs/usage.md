@@ -42,7 +42,7 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 
 **Leftover comments after an approval** do not keep a card out of "Ready to merge". The card mentions them.
 
-**Follow-ups.** When a review or an unresolved thread contains a phrase such as "separate PR", the card says so. This is a plain text search, so it can miss other wordings and can match a sentence that is not a request. Open the details to read it. Press `d` when you have dealt with it.
+**Follow-ups.** When a review or an unresolved thread contains a phrase such as "separate PR", the card says so. This is a plain text search, so it can miss other wordings and can match a sentence that is not a request. Open the details to read it, and press `d` there or on the board when you have dealt with it.
 
 **On hold.** Press `p` to park a pull request, with a reason if you like. The note stays on your machine. The labels `hold`, `on hold`, `do not merge`, `blocked`, and `保留` do the same.
 
@@ -62,6 +62,8 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 | `c` | Space between cards: auto, compact, roomy |
 | `r` | Refresh now |
 | `q` | Quit |
+
+**Details.** The frame names the lane, and the rows below the title say what matters first: the state, the reviews, failed checks, and the branch. Then come the comments that wait for your answer, and follow-ups. The address is at the end. The big number stands still while details are open.
 
 **Long lanes.** `↓6` on the frame means six more below, and the bright part of the right side shows where you are. The lane in use has a bold name and a thick top.
 

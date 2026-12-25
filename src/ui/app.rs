@@ -356,6 +356,10 @@ impl App {
                     let pr = self.board.prs.iter().find(|p| p.id == *id);
                     pr.map(|p| Action::Open(p.url.clone()))
                 }
+                KeyCode::Char('d') => {
+                    let id = id.clone();
+                    self.toggle_followups(&id, now)
+                }
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
                     self.mode = Mode::Board;
                     None
@@ -433,23 +437,31 @@ impl App {
                 };
             }
             KeyCode::Char('d') => {
-                let pr = self.current()?;
-                let count = pr.detail.as_ref().map_or(0, |d| d.followups.len());
-                let (id, label) = (pr.id.clone(), pr.label());
-                if count == 0 {
-                    self.say(l.no_followups.to_owned(), now);
-                } else if view::open_followups(pr, &self.local) > 0 {
-                    self.say((l.followup_done)(&label), now);
-                    let done = Done { count, at: now };
-                    return Some(Action::EditLocal(LocalEdit::Done(id, Some(done))));
-                } else {
-                    self.say((l.followup_undone)(&label), now);
-                    return Some(Action::EditLocal(LocalEdit::Done(id, None)));
-                }
+                let id = self.current()?.id.clone();
+                return self.toggle_followups(&id, now);
             }
             _ => {}
         }
         None
+    }
+
+    fn toggle_followups(&mut self, id: &str, now: Ts) -> Option<Action> {
+        let l = self.labels;
+        let pr = self.find(id)?;
+        let count = pr.detail.as_ref().map_or(0, |d| d.followups.len());
+        let label = pr.label();
+        let open = view::open_followups(pr, &self.local) > 0;
+        if count == 0 {
+            self.say(l.no_followups.to_owned(), now);
+            return None;
+        }
+        let (message, done) = if open {
+            (l.followup_done, Some(Done { count, at: now }))
+        } else {
+            (l.followup_undone, None)
+        };
+        self.say(message(&label), now);
+        Some(Action::EditLocal(LocalEdit::Done(id.to_owned(), done)))
     }
 
     pub fn mouse(&mut self, m: MouseEvent, ms: u64) -> Option<Action> {

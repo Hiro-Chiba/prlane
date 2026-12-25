@@ -38,6 +38,7 @@ pub struct Labels {
     pub minutes: fn(i64) -> String,
     pub hours: fn(i64) -> String,
     pub days: fn(i64) -> String,
+    pub ago: fn(&str) -> String,
 
     // People
     pub person: fn(&str) -> String,
@@ -98,12 +99,14 @@ pub struct Labels {
     pub detail_checks: &'static str,
     pub detail_threads: &'static str,
     pub detail_followups: &'static str,
-    pub detail_hold: &'static str,
     pub review_approved: &'static str,
     pub review_changes: &'static str,
     pub review_pending: &'static str,
     pub bot: &'static str,
     pub detail_footer: &'static [(&'static str, &'static str)],
+    /// Added when there are follow-ups.
+    pub detail_done: (&'static str, &'static str),
+    pub detail_undo: (&'static str, &'static str),
 
     // Repositories to leave out
     pub repos_title: &'static str,
@@ -119,6 +122,8 @@ pub struct Labels {
     pub followup_done: fn(&str) -> String,
     pub followup_undone: fn(&str) -> String,
     pub no_followups: &'static str,
+    /// Behind the heading of follow-ups that were dealt with.
+    pub done: &'static str,
     pub cannot_open: fn(&str) -> String,
     pub cannot_save: fn(&str) -> String,
     pub refreshing: &'static str,

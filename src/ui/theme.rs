@@ -132,6 +132,14 @@ impl Theme {
         }
     }
 
+    /// Muted text on `lit`, where the usual gray has too little contrast.
+    pub fn lit_muted(self) -> Style {
+        match self.depth {
+            Depth::None => self.fg(Tone::Muted),
+            _ => Style::new().fg(self.shade(MUTED_BRIGHT)),
+        }
+    }
+
     /// The title of the chosen card.
     pub fn chosen(self) -> Style {
         let s = Style::new().add_modifier(Modifier::BOLD);

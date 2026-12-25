@@ -97,6 +97,12 @@ The steps of the colors are in one table, `LEVELS`. A digit on its way keeps the
 
 A rainbow never stands still, which breaks the rule that a resting board draws nothing. So it takes ten frames a second, writes only the cells of the number, and rests while the terminal reports that another window is in use (mode 1004). With 60 pull requests on Linux it takes 0.46% of one processor core and 2 KB of output a second, against 0.03% for the other colors or in the background. Memory is the same, 6 MB.
 
+### Details
+
+The details answer "what do I do now?", so the state and the reviews come first and the address, which `o` opens anyway, comes last. The lane is named in the frame, because its color alone does not reach people who see red, yellow, and green alike. Headings are bold and not colored, since each color stands for a lane.
+
+Excerpts begin and end with a sentence where one is near, leave out the signature of a coding agent, and are at most 80 cells wide, so that the eye finds the next line. Nothing moves while they are read.
+
 ### Size
 
 `plan` in `ui/draw.rs` fits the lanes to the window. The numbers come from looking at real boards.
