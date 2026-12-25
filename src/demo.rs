@@ -4,6 +4,7 @@ use crate::classify::{Ci, Decision, Mergeability, PrState};
 use crate::config::Scope;
 use crate::model::{Board, Check, Detail, FILE_VERSION, Followup, Note, Pr, Pulse, Who};
 use crate::store::Store;
+use crate::talk::{Item, Kind, Said, State, Talk, Text, Verdict};
 use crate::text::{HOUR, Ts, day_start};
 use crate::ui_labels::{Labels, Sample};
 
@@ -185,6 +186,74 @@ pub fn board(now: Ts, l: &Labels) -> (Board, Pulse) {
             ..Pulse::default()
         },
     )
+}
+
+/// The conversation of a made-up pull request. What waits comes from the board,
+/// and the one with a review also has a past.
+pub fn talk(pr: &Pr, now: Ts, l: &Labels) -> Option<Talk> {
+    let t = &l.sample;
+    let said = |who: &str, ago: i64, text: &str| Said {
+        author: who.into(),
+        bot: false,
+        at: now - ago * HOUR,
+        url: format!("{}#discussion_r{ago}", pr.url),
+        text: Text {
+            text: text.into(),
+            cut: 0,
+        },
+    };
+    let item = |state, line, said| Item {
+        kind: Kind::Thread,
+        state,
+        verdict: None,
+        path: Some("src/search/filter.ts".into()),
+        line,
+        diff: None,
+        said,
+        left_out: 0,
+    };
+    let d = pr.detail.as_ref()?;
+    let mut items: Vec<Item> = d
+        .threads
+        .iter()
+        .map(|n| {
+            let ago = (now - n.at) / HOUR;
+            item(
+                State::Waiting,
+                n.line,
+                vec![said(&n.author, ago, &n.excerpt)],
+            )
+        })
+        .collect();
+    if d.blockers.iter().any(|b| b.name == "mika") {
+        let own = |kind, verdict, said| Item {
+            kind,
+            verdict,
+            path: None,
+            ..item(State::Said, None, vec![said])
+        };
+        let review = Some(Verdict::Commented);
+        items.extend([
+            own(Kind::Review, review, said("mika", 6, t.summary)),
+            item(
+                State::Answered,
+                Some(31),
+                vec![said("ken", 26, t.asked), said("you", 25, t.answered)],
+            ),
+            own(Kind::Comment, None, said("you", 27, t.split)),
+            item(
+                State::Resolved,
+                Some(12),
+                vec![said("mika", 30, t.name), said("you", 29, t.renamed)],
+            ),
+        ]);
+    }
+    Some(Talk {
+        version: FILE_VERSION,
+        id: pr.id.clone(),
+        items,
+        ..Talk::default()
+    })
 }
 
 /// How many different boards `scene` has.
