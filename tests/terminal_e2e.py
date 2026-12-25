@@ -32,7 +32,7 @@ MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h", b"\x1b[?1000l"
 class Screen:
     """One `prlane` in a PTY of its own."""
 
-    def __init__(self, binary, env, *args, size=(30, 120)):
+    def __init__(self, binary, env, *args, size=(30, 130)):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.execve(binary, [binary, *args], env)
