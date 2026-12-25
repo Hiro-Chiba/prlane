@@ -5,11 +5,11 @@ use crate::config::Scope;
 use crate::digest;
 use crate::model::{Board, Check, Detail, FILE_VERSION, Pr};
 use crate::query::Light;
-use crate::text::{Ts, day_start};
+use crate::text::{DAY, Ts, day_start};
 use std::collections::HashMap;
 
 /// How long merged pull requests with follow-ups stay after their day.
-const KEEP_FOLLOWUP_SECS: i64 = 14 * 86_400;
+const KEEP_FOLLOWUP_SECS: i64 = 14 * DAY;
 
 #[derive(Debug)]
 pub struct Store {

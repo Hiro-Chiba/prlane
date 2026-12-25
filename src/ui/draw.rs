@@ -29,6 +29,8 @@ const TWO_ACROSS: u16 = 44;
 /// Between `FOUR_ACROSS` and `FOUR_WIDE` it has to be worth more than that.
 const TWO_DOWN: u16 = 30;
 const TWO_DOWN_WIDE: u16 = 36;
+/// The longest error that fits in the corner, beside the time of the next try.
+const CORNER_ERROR: usize = 24;
 const BIG_NUMBER_HEIGHT: u16 = 22;
 
 struct Lines {
@@ -241,7 +243,7 @@ fn plan(area: Rect, col: usize, notice: bool) -> Plan {
 
 /// Too long for the corner, so it goes above the lanes.
 fn long_error(app: &App) -> Option<&String> {
-    app.pulse.error.as_ref().filter(|e| width(e) > 24)
+    app.pulse.error.as_ref().filter(|e| width(e) > CORNER_ERROR)
 }
 
 pub fn draw(f: &mut Frame, app: &mut App, now: Ts, ms: u64) {
@@ -306,7 +308,7 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
         let wait = app.pulse.next_try_at - now;
         let retry = (l.retry_in)(&short_span(wait.max(1), l));
         // Only a short reason fits here. The full one goes in the notice row.
-        let s = if width(e) <= 24 {
+        let s = if width(e) <= CORNER_ERROR {
             format!("{e}{SEP}{retry}")
         } else {
             retry

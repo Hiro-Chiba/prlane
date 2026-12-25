@@ -12,6 +12,8 @@ use serde::Serialize;
 
 /// Bumped only when a field changes meaning or disappears.
 const SCHEMA: u32 = 1;
+/// Never calls data old before this, however short the interval.
+const MIN_STALE_SECS: i64 = 30;
 
 pub const EXIT_USAGE: u8 = 2;
 pub const EXIT_STALE: u8 = 3;
@@ -275,7 +277,7 @@ fn render(
     let age = (now - pulse.fetched_at).max(0);
     let limit = ask
         .max_age
-        .unwrap_or_else(|| (i64::from(pulse.interval) * 3).max(30));
+        .unwrap_or_else(|| pulse.late_after(MIN_STALE_SECS));
     let fresh = age <= limit;
     let mut code = if fresh { 0 } else { EXIT_STALE };
     let mut err = String::new();

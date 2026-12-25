@@ -4,9 +4,7 @@ use crate::classify::{Ci, Decision, Mergeability, PrState};
 use crate::config::Scope;
 use crate::model::{Board, Check, Detail, FILE_VERSION, Followup, Note, Pr, Pulse, Who};
 use crate::store::Store;
-use crate::text::{Ts, day_start};
-
-const HOUR: i64 = 3_600;
+use crate::text::{HOUR, Ts, day_start};
 
 fn who(name: &str, at: Ts) -> Who {
     Who {

@@ -18,6 +18,8 @@ use std::sync::Arc;
 /// How long a card that changed columns stays lit.
 pub const LIT_SECS: i64 = 8;
 const MESSAGE_SECS: i64 = 8;
+/// The corner says that news is late no sooner than this.
+const MIN_LATE_SECS: i64 = 15;
 /// Trackpads send a flood of wheel events. One card per this time is brisk
 /// and still easy to follow.
 const WHEEL_MS: u64 = 45;
@@ -222,7 +224,7 @@ impl App {
 
     pub fn is_fresh(&self, now: Ts) -> bool {
         self.pulse.fetched_at > 0
-            && now - self.pulse.fetched_at <= (i64::from(self.pulse.interval) * 3).max(15)
+            && now - self.pulse.fetched_at <= self.pulse.late_after(MIN_LATE_SECS)
     }
 
     pub fn tick(&mut self, now: Ts) {

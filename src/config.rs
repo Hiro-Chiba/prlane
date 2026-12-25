@@ -8,6 +8,7 @@ use std::io;
 use std::path::Path;
 
 /// Never faster than this, out of respect for GitHub's limits.
+pub const GITHUB: &str = "github.com";
 pub const MIN_WATCH_SECS: u32 = 5;
 pub const MIN_LIST_SECS: u32 = 15;
 const MAX_SECS: u32 = 3_600;
@@ -238,7 +239,7 @@ impl Config {
             .ok()
             .filter(|h| !h.is_empty())
             .or_else(|| self.host.clone())
-            .unwrap_or_else(|| "github.com".into())
+            .unwrap_or_else(|| GITHUB.into())
             .to_lowercase();
         if valid_host(&h) {
             Ok(h)

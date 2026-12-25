@@ -3,6 +3,7 @@
 use crate::client::{Github, Reply, Transport};
 use crate::config::Config;
 use crate::files::Paths;
+use crate::pace::RESERVE_DIVISOR;
 use crate::query::{self, Light, ListData, NodesData, RateLimit, RawDetail};
 use crate::text::{day_start, hm, iso, month_start, now, width};
 use serde_json::json;
@@ -91,7 +92,7 @@ pub fn run(cfg: &Config, host: &str, paths: &Paths) -> Result<String, String> {
             hourly * 100 / q.limit.max(1),
         ));
         out.push((l.doctor_left)(q.remaining, q.limit, &hm(q.reset_at)));
-        let spare = q.remaining.saturating_sub(q.limit / 10);
+        let spare = q.remaining.saturating_sub(q.limit / RESERVE_DIVISOR);
         let left = u32::try_from((q.reset_at - t).clamp(0, 3_600)).unwrap_or(0);
         out.push(
             if hourly * left / 3_600 <= spare {

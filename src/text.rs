@@ -10,6 +10,10 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// Seconds since the Unix epoch.
 pub type Ts = i64;
 
+pub const MINUTE: i64 = 60;
+pub const HOUR: i64 = 60 * MINUTE;
+pub const DAY: i64 = 24 * HOUR;
+
 pub fn now() -> Ts {
     Timestamp::now().as_second()
 }
@@ -117,16 +121,16 @@ pub fn excerpt(s: &str, around: Option<usize>, max_chars: usize) -> String {
 /// A duration in its largest unit.
 pub fn span(secs: i64, l: &Labels) -> String {
     match secs.max(0) {
-        0..=59 => l.now.to_owned(),
-        s @ 60..=3_599 => (l.minutes)(s / 60),
-        s @ 3_600..=86_399 => (l.hours)(s / 3_600),
-        s => (l.days)(s / 86_400),
+        s if s < MINUTE => l.now.to_owned(),
+        s if s < HOUR => (l.minutes)(s / MINUTE),
+        s if s < DAY => (l.hours)(s / HOUR),
+        s => (l.days)(s / DAY),
     }
 }
 
 /// Like `span`, but counts seconds too. For things that move every second.
 pub fn short_span(secs: i64, l: &Labels) -> String {
-    if (0..60).contains(&secs) {
+    if (0..MINUTE).contains(&secs) {
         (l.seconds)(secs)
     } else {
         span(secs, l)

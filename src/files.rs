@@ -7,7 +7,7 @@
 //! - `poke` touched to ask that process for a refresh
 
 use crate::model::{Board, FILE_VERSION, Pulse};
-use crate::text::Ts;
+use crate::text::{DAY, Ts};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -50,7 +50,7 @@ pub struct Done {
 }
 
 /// Forget notes on pull requests that left the board this long ago.
-const KEEP_LOCAL_SECS: i64 = 60 * 86_400;
+const KEEP_LOCAL_SECS: i64 = 60 * DAY;
 
 impl Paths {
     pub fn locate() -> io::Result<Paths> {

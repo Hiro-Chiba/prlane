@@ -5,7 +5,7 @@
 use crate::text::Ts;
 
 /// Part of the limit left to other tools, as a divisor (10%).
-const RESERVE_DIVISOR: u32 = 10;
+pub const RESERVE_DIVISOR: u32 = 10;
 /// The longest stretch when little is left. Turns 5 seconds into 5 minutes.
 const MAX_STRETCH: f64 = 60.0;
 /// Rest for three times as long as the answer took, to stay clear of GitHub's CPU limit.

@@ -1,5 +1,6 @@
 //! Talks to GitHub. Borrows the login of `gh` and keeps the token in memory only.
 
+use crate::config::GITHUB;
 use crate::text::{Ts, clean, excerpt};
 use crate::ui_labels::Labels;
 use serde::Deserialize;
@@ -131,7 +132,7 @@ struct GraphqlError {
 }
 
 pub fn api_url(host: &str) -> String {
-    if host == "github.com" {
+    if host == GITHUB {
         "https://api.github.com/graphql".into()
     } else if host.ends_with(".ghe.com") {
         format!("https://api.{host}/graphql")

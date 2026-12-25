@@ -156,3 +156,11 @@ pub struct Pulse {
     pub remaining: Option<u32>,
     pub limit: Option<u32>,
 }
+
+impl Pulse {
+    /// The age from which the data counts as late: three checks missed, but
+    /// at least `floor` seconds.
+    pub fn late_after(&self, floor: i64) -> i64 {
+        (i64::from(self.interval) * 3).max(floor)
+    }
+}
