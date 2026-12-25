@@ -45,6 +45,21 @@ impl Theme {
         self.shade(r, g, b, index)
     }
 
+    /// The part of a frame that shows the place in a long lane: the color of
+    /// the lane, a little brighter.
+    pub fn thumb(self, tone: Tone) -> Style {
+        let ((r, g, b), index) = match tone {
+            Tone::Red => ((255, 200, 200), 224),
+            Tone::Yellow => ((250, 232, 200), 230),
+            Tone::Green => ((190, 240, 205), 194),
+            Tone::Blue => ((200, 224, 255), 189),
+            Tone::Muted => ((210, 210, 210), 252),
+        };
+        Style::new()
+            .fg(self.shade(r, g, b, index))
+            .add_modifier(Modifier::BOLD)
+    }
+
     fn shade(self, r: u8, g: u8, b: u8, index: u8) -> Color {
         match self.depth {
             Depth::True => Color::Rgb(r, g, b),

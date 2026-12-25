@@ -48,10 +48,10 @@ struct Lines {
     h: &'static str,
     v: &'static str,
     corners: [&'static str; 4],
-    /// The lane in use has a stronger frame.
+    /// The lane in use has a stronger top. Its sides stay thin, because a
+    /// strong side is the scroll bar.
     strong_h: &'static str,
-    strong_v: &'static str,
-    strong_corners: [&'static str; 4],
+    strong_top: [&'static str; 2],
     thumb: &'static str,
     bar: &'static str,
     /// The first row of a card that touches the one above.
@@ -66,9 +66,8 @@ const FINE: Lines = Lines {
     v: "│",
     corners: ["┌", "┐", "└", "┘"],
     strong_h: "━",
-    strong_v: "┃",
-    strong_corners: ["┏", "┓", "┗", "┛"],
-    thumb: "█",
+    strong_top: ["┍", "┑"],
+    thumb: "┃",
     bar: "▌",
     bar_top: "▖",
     dot: "●",
@@ -80,8 +79,7 @@ const ASCII: Lines = Lines {
     v: "|",
     corners: ["+", "+", "+", "+"],
     strong_h: "=",
-    strong_v: "|",
-    strong_corners: ["+", "+", "+", "+"],
+    strong_top: ["+", "+"],
     thumb: "#",
     bar: "|",
     bar_top: "|",
@@ -142,29 +140,32 @@ impl Pen<'_> {
         at
     }
 
-    fn frame(&mut self, r: Rect, title: &str, style: Style, bold: bool) {
+    /// `lead` is how many cells of the line come before the title.
+    fn frame(&mut self, r: Rect, title: &str, style: Style, bold: bool, lead: u16) {
         let g = if self.ascii { &ASCII } else { &FINE };
         if r.width < 2 || r.height < 2 {
             return;
         }
-        let (h, v, corners) = if bold {
-            (g.strong_h, g.strong_v, g.strong_corners)
+        let (top, [left_top, right_top]) = if bold {
+            (g.strong_h, g.strong_top)
         } else {
-            (g.h, g.v, g.corners)
+            (g.h, [g.corners[0], g.corners[1]])
         };
         let (right, bottom) = (r.right() - 1, r.bottom() - 1);
         for x in r.x + 1..right {
-            self.put(x, r.y, h, 1, style);
-            self.put(x, bottom, h, 1, style);
+            self.put(x, r.y, top, 1, style);
+            self.put(x, bottom, g.h, 1, style);
         }
         for y in r.y + 1..bottom {
-            self.put(r.x, y, v, 1, style);
-            self.put(right, y, v, 1, style);
+            self.put(r.x, y, g.v, 1, style);
+            self.put(right, y, g.v, 1, style);
         }
-        for ((x, y), c) in [(r.x, r.y), (right, r.y), (r.x, bottom), (right, bottom)]
-            .into_iter()
-            .zip(corners)
-        {
+        for (x, y, c) in [
+            (r.x, r.y, left_top),
+            (right, r.y, right_top),
+            (r.x, bottom, g.corners[2]),
+            (right, bottom, g.corners[3]),
+        ] {
             self.put(x, y, c, 1, style);
         }
         if r.width > 6 && !title.is_empty() {
@@ -173,8 +174,9 @@ impl Pen<'_> {
             } else {
                 style
             };
-            let t = fit(title, usize::from(r.width - 4), self.ascii);
-            self.put(r.x + 1, r.y, &format!(" {t} "), r.width - 2, s);
+            let t = fit(title, usize::from(r.width - 4 - lead), self.ascii);
+            let room = r.width - 2 - lead;
+            self.put(r.x + 1 + lead, r.y, &format!(" {t} "), room, s);
         }
     }
 
@@ -469,27 +471,38 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
     };
     let gap = u16::from(!tight);
     let step = CARD_ROWS + gap;
+    let titles: Vec<String> = plan
+        .lanes
+        .iter()
+        .map(|&(c, r)| {
+            let count = if Column::ALL[c] == Column::Merged {
+                // Yesterday's leftovers are on the lane but are not "today".
+                app.cols[c]
+                    .iter()
+                    .filter(|&&i| view::merged_today(&app.board.prs[i], now))
+                    .count()
+            } else {
+                app.cols[c].len()
+            };
+            let room = usize::from(r.width.saturating_sub(4));
+            [app.labels.columns, app.labels.columns_short]
+                .map(|names| format!("{} {count}", names[c]))
+                .into_iter()
+                .reduce(|long, short| if width(&long) <= room { long } else { short })
+                .unwrap_or_default()
+        })
+        .collect();
+    // The titles start where the text of the cards does, if all of them can.
+    let lead = titles
+        .iter()
+        .zip(&plan.lanes)
+        .all(|(t, (_, r))| width(t) + 5 <= r.width.into());
     let mut places: Vec<(usize, Rect)> = Vec::new();
-    for &(c, r) in &plan.lanes {
-        let column = Column::ALL[c];
-        let style = app.theme.fg(app.theme.lane(column));
+    for (&(c, r), title) in plan.lanes.iter().zip(&titles) {
+        let tone = app.theme.lane(Column::ALL[c]);
+        let style = app.theme.fg(tone);
         let total = app.cols[c].len();
-        let count = if column == Column::Merged {
-            // Yesterday's leftovers are on the lane but are not "today".
-            app.cols[c]
-                .iter()
-                .filter(|&&i| view::merged_today(&app.board.prs[i], now))
-                .count()
-        } else {
-            total
-        };
-        let room = usize::from(r.width.saturating_sub(4));
-        let title = [app.labels.columns, app.labels.columns_short]
-            .map(|names| format!("{} {count}", names[c]))
-            .into_iter()
-            .reduce(|long, short| if width(&long) <= room { long } else { short })
-            .unwrap_or_default();
-        p.frame(r, &title, style, c == app.col);
+        p.frame(r, title, style, c == app.col, u16::from(lead));
         app.hits.push((r, Hit::Lane(c)));
         let inner = Rect {
             x: r.x + 1,
@@ -500,10 +513,10 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
         app.room[c] = usize::from((inner.height + gap) / step).max(1);
         if total == 0 {
             p.put(
-                inner.x + 1,
+                inner.x + 2,
                 inner.y,
                 app.labels.empty_column,
-                inner.width.saturating_sub(1),
+                inner.width.saturating_sub(3),
                 app.theme.fg(Tone::Muted),
             );
             continue;
@@ -526,7 +539,7 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
         }
         let below = total.saturating_sub(top + room);
         if top + below > 0 {
-            scroll_marks(p, app, r, &title, style, (top, below, room));
+            scroll_marks(p, app, r, title, tone, (top, below, room));
         }
     }
 
@@ -582,14 +595,15 @@ fn scroll_marks(
     app: &App,
     r: Rect,
     title: &str,
-    style: Style,
+    tone: Tone,
     (above, below, room): (usize, usize, usize),
 ) {
+    let style = app.theme.fg(tone);
     let g = if p.ascii { &ASCII } else { &FINE };
     let track = usize::from(r.height.saturating_sub(2));
     if track > 1 {
         let total = above + room + below;
-        let thumb = (track * room / total).clamp(1, track - 1);
+        let thumb = (track * room / total).clamp(2.min(track - 1), track - 1);
         let most = track - thumb;
         // The ends are kept for the ends: the bar touches them only there.
         let at = match (above, below) {
@@ -599,7 +613,13 @@ fn scroll_marks(
                 .clamp(1.min(most), most.saturating_sub(1).max(1.min(most))),
         };
         for y in at..at + thumb {
-            p.put(r.right() - 1, r.y + 1 + y as u16, g.thumb, 1, style);
+            p.put(
+                r.right() - 1,
+                r.y + 1 + y as u16,
+                g.thumb,
+                1,
+                app.theme.thumb(tone),
+            );
         }
     }
     let l = app.labels;
@@ -607,13 +627,13 @@ fn scroll_marks(
         let s = format!(" {} ", (l.more_above)(above));
         // The name of the lane comes first where both do not fit.
         if width(title) + width(&s) + 5 <= r.width.into() {
-            p.right(r.right() - 2, r.y, &[(&s, style)]);
+            p.right(r.right() - 1, r.y, &[(&s, style)]);
         }
     }
     if below > 0 {
         let s = format!(" {} ", (l.more_below)(below));
         if width(&s) + 4 <= r.width.into() {
-            p.right(r.right() - 2, r.bottom() - 1, &[(&s, style)]);
+            p.right(r.right() - 1, r.bottom() - 1, &[(&s, style)]);
         }
     }
 }
@@ -621,7 +641,7 @@ fn scroll_marks(
 fn card(p: &mut Pen, app: &App, pr: &Pr, r: Rect, moving: bool, tight: bool, now: Ts) {
     let r = r.intersection(p.buf.area);
     let Some(column) = pr.column else { return };
-    if r.width < 3 {
+    if r.width < 4 {
         return;
     }
     let t = app.theme;
@@ -633,7 +653,8 @@ fn card(p: &mut Pen, app: &App, pr: &Pr, r: Rect, moving: bool, tight: bool, now
         p.clear(r);
     }
     let base = if lit { t.lit() } else { Style::new() };
-    let text = r.width - 2;
+    // The bar and a blank on the left, a blank on the right.
+    let text = r.width - 3;
     if lit && t.depth != Depth::None {
         for y in r.top()..r.bottom() {
             let s = " ".repeat((r.width - 1).into());
@@ -653,6 +674,10 @@ fn card(p: &mut Pen, app: &App, pr: &Pr, r: Rect, moving: bool, tight: bool, now
     );
     if r.height > 1 {
         let style = if chosen { t.chosen() } else { base };
+        if chosen {
+            // As wide as the text of the other cards.
+            p.put(r.x + 2, r.y + 1, &" ".repeat(text.into()), text, style);
+        }
         // The number is underlined like a link, because a click opens it.
         let number = format!("#{}", pr.number);
         let link = if app.cfg.mouse {
@@ -677,23 +702,12 @@ fn card(p: &mut Pen, app: &App, pr: &Pr, r: Rect, moving: bool, tight: bool, now
     }
     if r.height > 2 {
         let line = card_line(pr, &app.local, now, app.labels);
-        let y = r.y + 2;
-        let style = base.patch(tone);
-        match (line.fitted(text.into()), &line.wait) {
-            (Some(s), _) => {
-                p.put(r.x + 2, y, &s, text, style);
-            }
-            // Only a name can be this long. The wait decides the order, so it
-            // stays whole.
-            (None, Some(w)) if width(w) + 6 <= text.into() => {
-                let tail = format!("{SEP}{w}");
-                let room = text - width(&tail) as u16;
-                let used = p.put(r.x + 2, y, &line.short, room, style);
-                p.put(r.x + 2 + used, y, &tail, text - used, style);
-            }
-            _ => {
-                p.put(r.x + 2, y, &line.short, text, style);
-            }
+        let (what, wait) = line.fitted(text.into());
+        let (y, style) = (r.y + 2, base.patch(tone));
+        let end = wait.map_or(0, |w| width(w) as u16 + 1);
+        p.put(r.x + 2, y, &what, text.saturating_sub(end), style);
+        if let Some(w) = wait {
+            p.right(r.x + 2 + text, y, &[(w, style)]);
         }
     }
 }
@@ -784,7 +798,7 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
         }
         _ => return,
     };
-    p.frame(r, &title, t.fg(tone), true);
+    p.frame(r, &title, t.fg(tone), true, 0);
     let rows: usize = r.height.saturating_sub(2).into();
     let mut hits = Vec::new();
     for (n, line) in lines.iter().skip(top).take(rows).enumerate() {
@@ -800,7 +814,7 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
     }
     let below = lines.len().saturating_sub(top + rows);
     if top + below > 0 {
-        scroll_marks(p, app, r, &title, t.fg(tone), (top, below, rows));
+        scroll_marks(p, app, r, &title, tone, (top, below, rows));
     }
     app.hits.extend(hits);
 }
@@ -941,15 +955,19 @@ mod tests {
             "@you 全リポジトリ",
             "今日 2 本",
             "● たった今 更新",
-            "┏ 私の作業待ち 3 ",
-            "┌ レビュー待ち 2 ",
-            "┌ マージできる 2 ",
-            "┌ マージ済み 今日 2 ",
+            "┍━ 私の作業待ち 3 ",
+            "┌─ レビュー待ち 2 ",
+            "┌─ マージできる 2 ",
+            "┌─ マージ済み 今日 2 ",
             "#142 検索の絞り込み",
-            "指摘 2件 · 5時間",
-            "CI失敗 unit-test · 2時間",
-            "mikaさん · 1日",
-            "承認・CI成功 · 3時間",
+            "指摘 2件",
+            "5時間",
+            "CI失敗 unit-test",
+            "2時間",
+            "mikaさん",
+            "1日",
+            "承認・CI成功",
+            "3時間",
             "別PRの宿題 1件",
             "jk 上下に送る  hl レーン",
             "q 終了",
@@ -1086,7 +1104,7 @@ mod tests {
         }
     }
 
-    /// The narrowest lane of a full board leaves 15 cells for a line. The
+    /// The narrowest lane of a full board leaves 14 cells for a line. The
     /// reason and the wait both fit there, whatever they are.
     #[test]
     fn every_reason_fits_the_narrowest_lane() {
@@ -1119,13 +1137,74 @@ mod tests {
                     pr.reason = Some(reason);
                     pr.since = now - wait;
                     let line = crate::digest::why(&pr, now, l);
-                    let s = line.fitted(15);
-                    let w = line.wait.as_deref().unwrap_or_default();
-                    assert!(
-                        s.as_ref().is_some_and(|s| s.contains(w)),
-                        "{lang} {reason:?} {s:?} {}",
-                        line.joined()
-                    );
+                    let (s, shown) = line.fitted(14);
+                    let full = line.joined();
+                    assert!(shown.is_some(), "{lang} {reason:?} {s} {full}");
+                    let used = width(&s) + 1 + width(shown.unwrap());
+                    assert!(used <= 14, "{lang} {reason:?} {s} {full}");
+                }
+            }
+        }
+    }
+
+    /// Nothing sticks out: text starts and ends on the same cell in every row
+    /// of every lane, with a blank before the frame, whether a lane scrolls or
+    /// not and wherever it is scrolled to.
+    #[test]
+    fn edges_are_straight() {
+        let now = text::now();
+        for lang in ui_labels::codes() {
+            for (w, h) in [
+                (130, 40),
+                (84, 26),
+                (80, 24),
+                (79, 24),
+                (60, 34),
+                (40, 16),
+                (24, 9),
+            ] {
+                for down in [0, 5, 42] {
+                    let mut a = long_lane(now);
+                    a.labels = ui_labels::choose(Some(lang));
+                    for _ in 0..down {
+                        a.key(KeyEvent::from(KeyCode::Char('j')), now);
+                    }
+                    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                    term.draw(|f| draw(f, &mut a, now, 0)).unwrap();
+                    let b = term.backend().buffer();
+                    let at = |x: u16, y: u16| b[(x, y)].symbol();
+                    let lanes = plan(Rect::new(0, 0, w, h), a.col, false).lanes;
+                    for &(c, r) in &lanes {
+                        let (left, right) = (r.x, r.right() - 1);
+                        for y in r.y + 1..r.bottom() - 1 {
+                            let at = |x| at(x, y);
+                            let what = format!("{lang} {w}x{h} lane {c} row {y}");
+                            assert_eq!(at(left), "│", "{what}");
+                            assert!(["│", "┃"].contains(&at(right)), "{what}");
+                            assert_eq!(at(right - 1), " ", "{what}");
+                            // The cell before may be the second half of a wide
+                            // character, but never the start of one.
+                            assert!(width(at(right - 2)) <= 1, "{what}");
+                            assert_eq!(at(left + 2), " ", "{what}");
+                        }
+                        for (place, hit) in &a.hits {
+                            let Hit::Card(_) = hit else { continue };
+                            if place.x != left + 1
+                                || place.y < r.y
+                                || place.bottom() > r.bottom()
+                                || place.height < 3
+                            {
+                                continue;
+                            }
+                            for y in place.y..place.bottom() {
+                                assert_ne!(at(left + 3, y), " ", "{lang} {w}x{h} {c} {y}");
+                            }
+                            // Ages end with a digit, a letter or a wide sign.
+                            let y = place.y + 2;
+                            let end = at(right - 2, y) != " " || width(at(right - 3, y)) == 2;
+                            assert!(end, "{lang} {w}x{h} lane {c} row {y}");
+                        }
+                    }
                 }
             }
         }

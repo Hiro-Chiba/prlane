@@ -15,6 +15,7 @@ pub struct Labels {
     pub columns_short: [&'static str; 4],
     /// At most 8 cells each, for the row of names above a single lane.
     pub columns_tab: [&'static str; 4],
+    pub merged: &'static str,
     pub month_merged: &'static str,
     pub all_repos: &'static str,
     pub excluded_count: fn(usize) -> String,
@@ -186,6 +187,9 @@ pub struct Labels {
 }
 
 pub struct Short {
+    pub ci_failed: &'static str,
+    pub ci_running: &'static str,
+    pub merged: &'static str,
     pub conflict: &'static str,
     pub changes_requested: &'static str,
     pub comments: fn(usize) -> String,

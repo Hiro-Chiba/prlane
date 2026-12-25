@@ -99,9 +99,9 @@ The loop sleeps until a key, news, or the next thing that changes by itself, suc
 | Smaller | One lane under the names of all four | Two by two would show one or two cards per lane |
 | Under 24 by 9 | A short notice | |
 
-The big number needs 22 rows and 44 columns, and is one line otherwise. Cards touch each other when a lane would not fit all of them with a blank line between. A lane that goes on shows part of the next card, a count on the frame, and a bar.
+The big number needs 22 rows and 44 columns, and is one line otherwise. Cards touch each other when a lane would not fit all of them with a blank line between. A lane that goes on shows part of the next card, a count on the frame, and a brighter, thicker part of the frame where the view is. It never covers more than the frame, so nothing moves when a lane starts to scroll.
 
-Text that does not fit is chosen, not cut. `Line::fitted` tries the full reason, then without side notes, then the short wording, and gives up the age last because it explains the order. Titles lose a prefix such as `fix(search):` before they lose their end.
+Text that does not fit is chosen, not cut. `Line::fitted` tries the full reason, then without side notes, then the short wording. It leaves room for the longest usual age, so that cards of one lane use the same words and keep them as they get older. Reasons start on the left and ages end on the right, with one blank before the frame in every lane. Titles lose a prefix such as `fix(search):` before they lose their end.
 
 With one lane, a card that leaves cannot be followed with the eye. The name of the lane it went to lights up for as long as a moved card does.
 

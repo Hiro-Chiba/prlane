@@ -365,6 +365,10 @@ pub struct Line {
     pub wait: Option<String>,
     /// `what` in a few cells.
     pub short: String,
+    /// Cells of the longest usual `wait`.
+    pub wait_room: usize,
+    /// `short` is somebody's name, which can be of any length.
+    pub is_name: bool,
 }
 
 pub const SEP: &str = " · ";
@@ -377,25 +381,28 @@ impl Line {
         parts.join(SEP)
     }
 
-    /// The most that fits without being cut. The side notes go first, then the
-    /// long wording, then the dot, and the wait last, since it explains the
-    /// order of the cards.
-    pub fn fitted(&self, max: usize) -> Option<String> {
+    /// The words on the left and the wait on the right, for a row of `max`
+    /// cells. The side notes go first, then the long wording. Where even the
+    /// short one leaves no room, a name is cut but a reason stays whole, and
+    /// the wait goes.
+    pub fn fitted(&self, max: usize) -> (String, Option<&str>) {
         let wait = self.wait.as_deref();
-        let pair = |s: &str| match wait {
-            Some(w) => format!("{s}{SEP}{w}"),
-            None => s.to_owned(),
-        };
-        [
-            self.joined(),
-            pair(&self.what),
-            pair(&self.short),
-            pair(&self.short).replace(SEP, " "),
-            self.what.clone(),
-            self.short.clone(),
-        ]
-        .into_iter()
-        .find(|s| text::width(s) <= max)
+        let room = max.saturating_sub(wait.map_or(0, |w| text::width(w) + 1));
+        // The long wording must fit beside any age. Otherwise cards with the
+        // same reason would differ, and change their words as they get older.
+        let steady = room.min(max.saturating_sub(self.wait_room + 1));
+        let mut full = vec![self.what.as_str()];
+        full.extend(self.also.iter().map(String::as_str));
+        let fits = [full.join(SEP), self.what.clone(), self.short.clone()]
+            .into_iter()
+            .enumerate()
+            .find(|(i, s)| text::width(s) <= if *i < 2 { steady } else { room })
+            .map(|(_, s)| s);
+        match fits {
+            Some(s) => (s, wait),
+            None if self.is_name && room >= 5 => (self.short.clone(), wait),
+            None => (self.short.clone(), None),
+        }
     }
 }
 
@@ -410,6 +417,8 @@ pub fn why(pr: &Pr, now: Ts, l: &Labels) -> Line {
             also: vec![],
             wait: None,
             short,
+            wait_room: 0,
+            is_name: false,
         };
     };
     let blank = Detail::default();
@@ -417,9 +426,9 @@ pub fn why(pr: &Pr, now: Ts, l: &Labels) -> Line {
     let (what, brief) = match reason {
         Reason::Conflict => two(l.conflict, short.conflict),
         Reason::CiFailed => match pr.failed_checks.as_slice() {
-            [] => same(l.ci_failed),
-            [one] => ((l.ci_failed_one)(&one.name), l.ci_failed.to_owned()),
-            many => ((l.ci_failed_many)(many.len()), l.ci_failed.to_owned()),
+            [] => two(l.ci_failed, short.ci_failed),
+            [one] => ((l.ci_failed_one)(&one.name), short.ci_failed.to_owned()),
+            many => ((l.ci_failed_many)(many.len()), short.ci_failed.to_owned()),
         },
         Reason::ChangesRequested if d.threads.is_empty() => {
             let long = if d.blockers.is_empty() {
@@ -450,13 +459,22 @@ pub fn why(pr: &Pr, now: Ts, l: &Labels) -> Line {
         Reason::AwaitingReview | Reason::AwaitingRereview if d.missing => {
             two(l.details_missing, short.details_missing)
         }
-        Reason::AwaitingReview => same(&people(&d.pending, l)),
+        Reason::AwaitingReview => {
+            let brief = match d.pending.as_slice() {
+                [w] if !w.team && !w.name.is_empty() => w.name.clone(),
+                [w, rest @ ..] if !w.team && !w.name.is_empty() => {
+                    (l.and_others)(&w.name, rest.len())
+                }
+                v => people(v, l),
+            };
+            (people(&d.pending, l), brief)
+        }
         Reason::AwaitingRereview => (
             (l.rereview_by)(&people(&d.pending, l)),
             short.rereview.to_owned(),
         ),
-        Reason::CiRunning if d.approvals.is_empty() => same(l.ci_running),
-        Reason::CiRunning => two(l.approved_ci_running, l.ci_running),
+        Reason::CiRunning if d.approvals.is_empty() => two(l.ci_running, short.ci_running),
+        Reason::CiRunning => two(l.approved_ci_running, short.ci_running),
         Reason::CheckingMerge => two(l.checking_merge, short.checking_merge),
         Reason::ParentOpen => {
             let n = pr.parent.unwrap_or(0);
@@ -465,9 +483,11 @@ pub fn why(pr: &Pr, now: Ts, l: &Labels) -> Line {
         Reason::InMergeQueue => two(l.in_merge_queue, short.in_merge_queue),
         Reason::Approved if pr.ci == Ci::None => two(l.approved_no_ci, short.approved),
         Reason::Approved => two(l.approved, short.approved),
-        Reason::NoReviewNeeded if pr.ci == Ci::None => two(l.no_review_needed, l.no_review_needed),
+        Reason::NoReviewNeeded if pr.ci == Ci::None => {
+            two(l.no_review_needed, short.no_review_needed)
+        }
         Reason::NoReviewNeeded => two(l.no_review_needed, short.no_review_needed),
-        Reason::Merged => same(&pr.merged_at.map(text::hm).unwrap_or_default()),
+        Reason::Merged => two(l.merged, short.merged),
     };
     let mut also: Vec<&str> = Vec::new();
     for r in &pr.also {
@@ -491,8 +511,14 @@ pub fn why(pr: &Pr, now: Ts, l: &Labels) -> Line {
     Line {
         what,
         also: also.into_iter().map(str::to_owned).collect(),
-        wait: (reason != Reason::Merged).then(|| text::span(now - pr.since, l)),
+        wait: if reason == Reason::Merged {
+            pr.merged_at.map(text::hm)
+        } else {
+            Some(text::span(now - pr.since, l))
+        },
         short: brief,
+        wait_room: text::width(&(l.hours)(23)),
+        is_name: reason == Reason::AwaitingReview && !d.missing,
     }
 }
 

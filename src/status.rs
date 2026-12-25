@@ -429,6 +429,7 @@ pub fn card_line(pr: &Pr, local: &Local, now: Ts, l: &Labels) -> digest::Line {
     let mut line = digest::why(pr, now, l);
     if let Some(h) = view::hold(pr, local) {
         l.on_hold.clone_into(&mut line.short);
+        line.is_name = false;
         line.what = if h.is_empty() {
             l.on_hold.to_owned()
         } else {
@@ -437,14 +438,12 @@ pub fn card_line(pr: &Pr, local: &Local, now: Ts, l: &Labels) -> digest::Line {
     }
     if pr.column == Some(Column::Merged) {
         if !view::merged_today(pr, now) {
-            line.what = pr.merged_at.map(text::month_day).unwrap_or_default();
+            line.wait = pr.merged_at.map(text::month_day);
         }
         let later = view::open_followups(pr, local);
         if later > 0 {
+            line.what = (l.followups)(later);
             line.short = (l.short.followups)(later);
-            line.also.push((l.followups)(later));
-        } else {
-            line.short.clone_from(&line.what);
         }
     }
     line

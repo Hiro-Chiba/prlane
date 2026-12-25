@@ -63,7 +63,7 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 | `r` | Refresh now |
 | `q` | Quit |
 
-**Long lanes.** `↓6` on the frame means six more below, and the bar on the right shows where you are. The lane in use has a thick frame.
+**Long lanes.** `↓6` on the frame means six more below, and the bright part of the right side shows where you are. The lane in use has a bold name and a thick top.
 
 **Mouse.** A click on the underlined number or the title opens the pull request, and a click elsewhere on a card chooses it. In the details, the address and each comment open their own place. While the board reads the mouse, select text with `Option` held down in iTerm2, `Fn` in Terminal on a Mac, and `Shift` in most others. `prlane config --mouse off` gives the mouse back to the terminal.
 

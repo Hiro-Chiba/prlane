@@ -9,6 +9,7 @@ pub const LABELS: Labels = Labels {
     ],
     columns_short: ["私の作業待ち", "レビュー待ち", "マージできる", "今日マージ"],
     columns_tab: ["作業", "レビュー", "マージ可", "今日"],
+    merged: "マージ済み",
     month_merged: "今月のマージ",
     all_repos: "全リポジトリ",
     excluded_count: |n| format!("{n}リポジトリを除外中"),
@@ -72,21 +73,30 @@ pub const LABELS: Labels = Labels {
     followups: |n| format!("別PRの宿題 {n}件"),
 
     short: Short {
+        ci_failed: "CI失敗",
+        ci_running: "CI中",
+        merged: "マージ",
         conflict: "競合",
         changes_requested: "要修正",
-        comments: |n| format!("指摘 {n}件"),
+        comments: |n| {
+            if n < 10 {
+                format!("指摘{n}件")
+            } else {
+                format!("指摘{n}")
+            }
+        },
         behind: "要取込",
-        blocked: "条件未達",
+        blocked: "要確認",
         no_reviewer: "依頼前",
-        rereview_not_requested: "再依頼前",
-        rereview: "再依頼済",
+        rereview_not_requested: "再依頼",
+        rereview: "再確認",
         details_missing: "詳細なし",
         checking_merge: "確認中",
-        parent_first: |n| format!("先に #{n}"),
-        in_merge_queue: "順番待ち",
+        parent_first: |n| format!("先に#{n}"),
+        in_merge_queue: "待機中",
         approved: "承認済",
         no_review_needed: "CI成功",
-        followups: |n| format!("宿題 {n}件"),
+        followups: |n| format!("宿題{n}件"),
     },
 
     footer: &[
