@@ -82,6 +82,7 @@ pub struct Engine<T> {
     reviews_left: u32,
     page: usize,
     batch: usize,
+    probe: usize,
     seen_at: Ts,
     last_now: Ts,
     dirty: bool,
@@ -120,6 +121,7 @@ impl<T: Transport> Engine<T> {
             reviews_left: 0,
             page: LIST_PAGE,
             batch: DETAIL_MAX,
+            probe: PROBE_MAX,
             seen_at: 0,
             last_now: 0,
             dirty: false,
@@ -281,7 +283,7 @@ impl<T: Transport> Engine<T> {
                 self.next_watch = self.next_list.max(now + 1);
                 return None;
             }
-            self.probing = open.chunks(PROBE_MAX).map(<[_]>::to_vec).collect();
+            self.probing = open.chunks(self.probe).map(<[_]>::to_vec).collect();
             return self.probing.pop().map(Job::Probe);
         }
         None
@@ -304,6 +306,7 @@ impl<T: Transport> Engine<T> {
                     self.net.send(query::PROBE, json!({ "ids": ids }))?;
                 self.account(r.data.rate_limit.as_ref(), false);
                 self.take_nodes(ids, r.data.nodes, |me, l| me.store.apply_light(l));
+                self.probe = (self.probe + 5).min(PROBE_MAX);
                 Ok(())
             }
             Job::Detail { ids, threads } => {
@@ -453,8 +456,9 @@ impl<T: Transport> Engine<T> {
         let backoff = i64::from(self.pace.failed());
         let mut until = now + backoff;
         match &e {
-            FetchError::Server(502 | 504) => match job {
-                // Took too long, so ask for half as much.
+            // Took too long, or something in it cannot be read. Ask for half as
+            // much, down to the one that causes it, which is then set aside.
+            FetchError::Server(_) | FetchError::Decode(_) | FetchError::Rejected(_) => match job {
                 Job::Detail { ids, .. } if ids.len() > 1 => {
                     self.batch = (ids.len() / 2).max(1);
                 }
@@ -464,8 +468,14 @@ impl<T: Transport> Engine<T> {
                     }
                     self.store.refile(now);
                 }
+                Job::Checks(ids) => {
+                    // The names of the checks are not worth holding up the rest.
+                    for id in ids {
+                        self.store.checks_failed(id, now);
+                    }
+                }
+                Job::Probe(ids) => self.probe = (ids.len() / 2).max(1),
                 Job::List | Job::Page { .. } => self.page = (self.page / 2).max(MIN_PAGE),
-                _ => {}
             },
             FetchError::Limited { until: u, wait } => {
                 // Do as told, or wait a minute or more when told nothing.
@@ -830,6 +840,24 @@ mod tests {
             .map(|p| p.number)
             .collect();
         assert_eq!(missing, [5]);
+    }
+
+    #[test]
+    fn unreadable_check_names_do_not_stop_the_watch() {
+        let mut f = fake(2);
+        let mut e = engine(&mut f);
+        let t = settle(&mut e, T0);
+        e.net.light(1)["statusCheckRollup"]["state"] = json!("FAILURE");
+        assert_eq!(e.step(t), Step::Worked);
+        e.net.fail = vec![FetchError::Server(502)].into();
+        let t = settle(&mut e, t);
+        assert_eq!(column(&e, 1), Some(Column::NeedsWork));
+        let watched = e.net.count("Probe");
+        settle(&mut e, t);
+        assert_eq!(
+            (e.net.count("Checks"), e.net.count("Probe")),
+            (1, watched + 1)
+        );
     }
 
     #[test]

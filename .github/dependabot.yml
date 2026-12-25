@@ -1,0 +1,53 @@
+# Dependabot keeps crates, GitHub Actions, and the pinned Rust toolchain
+# current. The policy behind these settings is in docs/releasing.md.
+version: 2
+
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    # Wait seven days after a release, so that yanked versions and quick
+    # point releases settle before an update is proposed. Security updates
+    # ignore cooldown and arrive as soon as an advisory is published.
+    cooldown:
+      default-days: 7
+    groups:
+      cargo-minor-and-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    labels: ["dependencies", "rust"]
+    assignees: ["Hiro-Chiba"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    labels: ["dependencies", "github-actions"]
+    assignees: ["Hiro-Chiba"]
+
+  # Moves rust-toolchain.toml to a new stable release once it is seven days
+  # old, which is the toolchain rule in docs/releasing.md.
+  - package-ecosystem: "rust-toolchain"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 7
+    labels: ["dependencies", "rust"]
+    assignees: ["Hiro-Chiba"]

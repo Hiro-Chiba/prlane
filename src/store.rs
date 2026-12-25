@@ -158,6 +158,13 @@ impl Store {
         }
     }
 
+    /// The names could not be read. The card says "CI failed" without them.
+    pub fn checks_failed(&mut self, id: &str, now: Ts) {
+        if let Some(pr) = self.get_mut(id) {
+            pr.checks_at = now;
+        }
+    }
+
     /// Decides the column of every card again.
     pub fn refile(&mut self, now: Ts) {
         let today = day_start(now);

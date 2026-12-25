@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      # Pushes to main always run everything, so new advisories and the
+      # merged result are still checked after docs-only pull requests.
+      rust: ${{ github.event_name != 'pull_request' || steps.filter.outputs.rust == 'true' }}
+      systems: ${{ steps.systems.outputs.list }}
+    steps:
+      # macOS and Windows runners cost a private repository many times the
+      # minutes of Linux. There, they run only when started by hand.
+      - name: Choose systems
+        id: systems
+        env:
+          EVERYWHERE: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$EVERYWHERE" = "true" ]; then
+            echo 'list=["ubuntu-latest","macos-latest","macos-15-intel","windows-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'list=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Detect changes that affect the build
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        with:
+          # Everything the crate and its tests read. A change to this
+          # workflow runs every check as a canary.
+          filters: |
+            rust:
+              - 'src/**'
+              - 'tests/**'
+              - 'examples/**'
+              - 'tools/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.github/workflows/ci.yml'
+
+  check:
+    name: Current toolchain (${{ matrix.os }})
+    needs: classify
+    if: needs.classify.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.classify.outputs.systems) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Terminal E2E (Linux and macOS)
+        if: runner.os != 'Windows'
+        timeout-minutes: 3
+        run: python3 tests/terminal_e2e.py --binary target/debug/prlane
+
+  queries:
+    name: Queries against GitHub's schema
+    needs: classify
+    if: needs.classify.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+      - run: npm install --no-save graphql@16 @octokit/graphql-schema@16
+      - name: Check fields, cost, and the shape of answers
+        env:
+          PRLANE_SAMPLES: target/samples
+        run: |
+          mkdir -p target/samples
+          cargo run --locked --example queries > target/queries.json
+          node tools/check-queries.mjs target/samples < target/queries.json
+          cargo test --locked --test real_shape -- --ignored
+
+  msrv:
+    name: Minimum supported toolchain (Ubuntu)
+    needs: classify
+    if: needs.classify.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read minimum Rust version
+        id: msrv
+        shell: bash
+        run: |
+          version="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: rustup toolchain install "${{ steps.msrv.outputs.version }}" --profile minimal --no-self-update
+      - run: cargo "+${{ steps.msrv.outputs.version }}" check --locked --all-targets
+
+  audit:
+    name: Dependency vulnerability audit
+    needs: classify
+    if: needs.classify.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --no-self-update
+      - run: cargo install cargo-audit --version 0.22.1 --locked
+      - run: cargo audit
+
+  required:
+    # Keep this name stable so that a ruleset can require it.
+    name: check
+    # Docs-only pull requests skip the jobs below, and this job still reports
+    # so the required check is never left waiting.
+    needs: [classify, check, queries, msrv, audit]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required jobs
+        env:
+          CLASSIFY: ${{ needs.classify.result }}
+          RUST: ${{ needs.classify.outputs.rust }}
+          RESULTS: ${{ needs.check.result }} ${{ needs.queries.result }} ${{ needs.msrv.result }} ${{ needs.audit.result }}
+        run: |
+          test "$CLASSIFY" = "success"
+          expected=skipped
+          if [ "$RUST" = "true" ]; then expected=success; fi
+          for result in $RESULTS; do
+            test "$result" = "$expected"
+          done

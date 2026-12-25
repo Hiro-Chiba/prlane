@@ -1,0 +1,101 @@
+# Architecture
+
+prlane is a single binary. Data flows one way, and each part can be tested without the next.
+
+| Part | Files | Role |
+| --- | --- | --- |
+| Rules | `classify.rs` | Puts a pull request into one lane. Pure, no input or output |
+| Reading | `query.rs`, `digest.rs` | Queries, and the reduction of answers to facts |
+| State | `store.rs`, `model.rs` | Merges answers into the board and notices changes |
+| Fetching | `engine.rs`, `pace.rs`, `client.rs` | Picks the next query and how long to wait |
+| Sharing | `runner.rs`, `files.rs` | One fetcher per machine, files for everyone else |
+| Showing | `view.rs`, `ui/`, `status.rs`, `ui_labels/` | Order, screen, JSON, words |
+
+`Scope` in `config.rs` decides what is asked of GitHub, and `view.rs` decides what is shown. Review requests or other people would widen the first, filters would narrow the second.
+
+## The rules
+
+The first line that applies decides. Everything else that applies is shown next to it.
+
+| Situation | Lane |
+| --- | --- |
+| Merged | Merged today |
+| Closed | Off the board |
+| Draft | Needs my work, at the bottom |
+| Conflict | Needs my work |
+| CI failed, required or not | Needs my work |
+| Changes requested by someone who has not been asked again | Needs my work |
+| Not approved, and a comment waits for my answer | Needs my work |
+| In the merge queue | In review |
+| Approved, CI running | In review |
+| Approved, based on another open pull request of mine | In review |
+| Approved, mergeability unknown | In review |
+| Approved, behind its base where that is not allowed | Needs my work |
+| Approved, blocked by a rule | Needs my work |
+| Approved, nothing in the way | Ready to merge |
+| Someone is asked to review | In review |
+| Nobody is asked, or not again after a review | Needs my work |
+
+"Approved" is GitHub's own decision. Where a repository requires no review, one approval and no open request for changes counts, and in a repository that belongs to me nothing is needed.
+
+Some choices behind this:
+
+- **Asking again hands the ball back.** GitHub keeps saying "changes requested" after a new request. prlane follows the request instead.
+- **The last speaker decides a thread.** GitHub does not tell whether a comment was dealt with. Who wrote last is the closest certain fact. A push alone does not settle a thread, since nothing says which comment it answers.
+- **An approval outranks leftover comments,** unless GitHub blocks the merge because of them.
+- **A short "unknown" does not move a card.** Every merge makes GitHub work out mergeability again. For the same commit, the last answer stays until the new one arrives, and `status` says that it is being checked.
+- **New commits after an approval** keep the card where GitHub's decision puts it, with a note.
+- **Unknown values** from GitHub count as unfinished or not approved, never as ready.
+- **Follow-ups** are found by searching for phrases, because GitHub has no such concept. The wording is shown so that a person can judge.
+
+## Fetching
+
+GitHub allows [5,000 points an hour for each user](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api), shared by every tool. A query costs the number of nested lists it opens divided by 100, and at least one point.
+
+| Query | When | Calculated cost |
+| --- | --- | --- |
+| Watch | Every 5 seconds, all open pull requests, 100 at a time | 1 |
+| List | Every 30 seconds: open ones, today's merges, the monthly count | 1, plus 1 for each further page of 50 |
+| Details | When something changed, 10 at a time | 4 |
+| Checks | When CI fails, 20 at a time | 1 |
+
+The watch asks for no nested list, so watching everything costs the same as watching one. A fingerprint of the answer tells which pull requests need their details again. Some changes leave no mark there, such as a resolved thread. Those with open comments are therefore read again every 30 seconds and the rest every ten minutes, at most ten with each list.
+
+A list takes the place of a watch, so there are 720 checks an hour.
+
+- Queries go out one at a time, as GitHub asks. The pause is at least three times as long as the last answers took.
+- When the points left would not last until the reset, all intervals stretch by the same factor. A tenth of the limit is left to other tools.
+- `retry-after` and the reset time are obeyed, and a manual refresh does not skip them. Other failures wait 5, 10, 20, 40, then 60 seconds.
+- When GitHub gives up on a large query, the next one asks for half as much. A single pull request that cannot be read is set aside for five minutes and marked, and the others go on.
+- After a refused login, `gh auth token` is asked once more, so logging in again is enough.
+
+REST with conditional requests would not use the main limit, but needs several requests for each pull request, and mergeability and review threads are not covered by one of them.
+
+## Sharing
+
+The fetcher holds a file lock. The system releases it when the process ends in any way, and the next `prlane` takes over within half a second. Others read the files.
+
+- `board.json` is replaced only when the board changed.
+- `pulse.json` is small and replaced after every check. It says how fresh the board is.
+- `local.json` holds what was noted here: holds and finished follow-ups.
+
+Files are written next to the target and renamed, so nobody reads half a file, and only their owner can read them. The board is written before the pulse and read after it, so it is never older than claimed.
+
+## Screen
+
+The loop sleeps until a key, news, or the next thing that changes by itself, such as an age. It draws frames only while a card is moving.
+
+`ui/motion.rs` remembers where each card is drawn. When the data changes, a card sets off from there and arrives after 0.9 seconds on the curve `cubic-bezier(.3, 0, .1, 1)`. If the target changes on the way, it turns without a jump. Positions are whole cells, so a card moves in small steps, not in pixels. Scrolling, choosing, and resizing never animate.
+
+Colors are 24-bit where the terminal says so and the closest of 256 otherwise.
+
+## Words
+
+All words are in `ui_labels`, one file per language. `Labels` has no optional fields, so a missing phrase does not compile. Phrases with values are functions, which leaves word order to each language. `status --json` uses fixed English names.
+
+## Considered and left out
+
+- **[Rattle](https://github.com/anthropics/rattle)** for the rules, to prove what the exhaustive test checks. It is a research preview, advises against production use, runs only on x86-64 Linux, and has no package registry. `classify.rs` uses only enums and integers, so it could be rewritten there.
+- **An MCP server.** Agents can already run `prlane status --json`. Worth adding only if that turns out not to be enough.
+- **Notifications.** The board shows changes by moving cards.
+- **Changing anything on GitHub.** Reading only keeps mistakes harmless.

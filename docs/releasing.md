@@ -1,0 +1,51 @@
+# Releasing
+
+prlane releases use a Git tag, crates.io Trusted Publishing, and a matching GitHub Release. Each GitHub Release includes prebuilt binaries for macOS on Apple Silicon and Intel, Linux on x86-64, and Windows on x86-64, plus SHA256 checksums.
+
+## One-time setup
+
+1. Create a GitHub environment named `release` and require maintainer approval.
+2. crates.io accepts a trusted publisher only for a crate that already exists, so publish the first version by hand. See [First release](#first-release).
+3. In the `prlane` settings on crates.io, add a GitHub trusted publisher with these values.
+   - Repository owner `Hiro-Chiba`
+   - Repository name `prlane`
+   - Workflow filename `release.yml`
+   - Environment name `release`
+
+This gives the workflow a short-lived publishing token and avoids storing a crates.io token in GitHub Secrets.
+
+## Choosing the version
+
+prlane follows [Semantic Versioning](https://semver.org/). While the version starts with `0.`, Cargo treats the middle number as the breaking one, so a change that breaks existing use bumps `0.Y.0` and everything else bumps the patch.
+
+- **Patch** (`x.y.Z`) fixes bugs and updates dependencies.
+- **Minor** (`x.Y.0`) adds features or raises the minimum supported Rust version.
+- **Major** (`X.0.0`) removes or changes flags, keys, settings, or fields of `status --json` that worked before.
+
+Dependabot proposes crate, GitHub Actions, and toolchain updates each month, at least seven days after their release. Security updates for crates are not delayed.
+
+## Before every release
+
+- `assets/demo.gif` exists. Both READMEs show it, and the workflow stops without it.
+- The checks in [Testing](testing.md) pass, including the terminal suite.
+- `prlane doctor` on a real account shows costs close to the table in [Architecture](architecture.md#fetching).
+- `cargo package --list` shows nothing unexpected.
+
+Update the version in `Cargo.toml` and `Cargo.lock`, then add the release notes and date to `CHANGELOG.md`. Commit to `main`, wait for CI, and push an annotated tag.
+
+```bash
+git tag -a vX.Y.Z -m "Release vX.Y.Z"
+git push origin vX.Y.Z
+```
+
+Wait for the checks and all four builds, then approve the `release` environment. The workflow verifies the tag, publishes the crate, and creates the GitHub Release.
+
+## First release
+
+While the repository is private, CI runs on Linux only to save minutes. Run it by hand on every system with `gh workflow run ci.yml`.
+
+1. Add `assets/demo.gif`, set the date in `CHANGELOG.md`, and wait for CI on `main`.
+2. Publish by hand: `cargo login`, then `cargo publish --locked`. A published version can never be replaced.
+3. Make the repository public. The images and links in the READMEs work from then on.
+4. Add the trusted publisher and the `release` environment as described above.
+5. Push the tag `v0.1.0`. The workflow notices that this version is already on crates.io, skips publishing, and creates the GitHub Release with the binaries.

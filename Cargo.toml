@@ -11,7 +11,7 @@ readme = "README.md"
 keywords = ["github", "pull-request", "kanban", "tui", "terminal"]
 categories = ["command-line-utilities"]
 # Ship only what building and testing the crate needs.
-include = ["/src/**/*", "/tests/**/*", "/Cargo.toml", "/Cargo.lock", "/README.md", "/README_ja.md", "/LICENSE"]
+include = ["/src/**/*", "/tests/*.rs", "/tests/*.py", "/Cargo.toml", "/Cargo.lock", "/README.md", "/README_ja.md", "/LICENSE"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
