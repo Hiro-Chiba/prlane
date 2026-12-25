@@ -88,9 +88,9 @@ Files are written next to the target and renamed, so nobody reads half a file, a
 
 ## Screen
 
-The loop sleeps until a key, news, or the next thing that changes by itself, such as an age. It draws frames only while a card is moving.
+The loop sleeps until a key, news, or the next thing that changes by itself, such as an age. It draws frames only while something is moving.
 
-`ui/motion.rs` remembers where each card is drawn. When the data changes, a card sets off from there and arrives after 0.9 seconds on the curve `cubic-bezier(.3, 0, .1, 1)`. If the target changes on the way, it turns without a jump. Positions are whole cells, so a card moves in small steps, not in pixels. Scrolling, choosing, and resizing never animate.
+`ui/motion.rs` remembers where each card is drawn. When the data changes, a card sets off from there and arrives after 0.9 seconds on the curve `cubic-bezier(.3, 0, .1, 1)`. If the target changes on the way, it turns without a jump. Positions are whole cells, so a card moves in small steps, not in pixels. With a frame every 8 milliseconds, a card on its way to the next lane passes every cell instead of skipping some. Scrolling, choosing, and resizing never animate.
 
 ### The big number
 
@@ -98,7 +98,7 @@ The loop sleeps until a key, news, or the next thing that changes by itself, suc
 
 The steps of the colors are in one table, `LEVELS`. A digit on its way keeps the color of the number it belongs to, and one that stays changes little by little. Where there are only 256 colors the closest one is used, and with `NO_COLOR` the number is plain.
 
-A rainbow never stands still, which breaks the rule that a resting board draws nothing. So it takes ten frames a second, writes only the cells of the number, and rests while the terminal reports that another window is in use (mode 1004). With 60 pull requests on Linux it takes 0.46% of one processor core and 2 KB of output a second, against 0.03% for the other colors or in the background. Memory is the same, 6 MB.
+A rainbow never stands still, which breaks the rule that a resting board draws nothing. So it takes at most 30 frames a second, writes only the cells of the number, and rests while the terminal reports that another window is in use (mode 1004). What that costs is in the [measurements](testing.md).
 
 ### Details
 

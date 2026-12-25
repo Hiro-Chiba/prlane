@@ -52,4 +52,6 @@ At rest, the board wrote about 250 bytes to the terminal in 30 seconds, and 58 K
 
 The points come from 40 seconds and leave out the ten-minute second look. The simulated hour in `src/engine.rs`, which includes it, gives 984 points for 60 open pull requests and 1,340 when 10 of them have open comments.
 
+The numbers above are from when the rainbow took ten frames a second and a sliding card 60. It is now 30 and 120. In the demo on an Apple silicon Mac, over 14 seconds with a card sliding every few seconds, this changed the processor from 0.9% to 1.6% of a core, and from 1.4% to 3.0% with the rainbow. A board at rest without the rainbow still draws nothing.
+
 These are local observations, not guarantees. Memory on macOS and Windows has not been measured.
