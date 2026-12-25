@@ -172,6 +172,10 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
             // After the files, because the screen reads conversations there.
             (self.publish)(Update::Board(Arc::new(engine.board().clone())));
         }
+        if dirty || last.board_failed {
+            trouble = self.paths.save_board(engine.board()).err();
+            last.board_failed = trouble.is_some();
+        }
         let mut pulse = engine.pulse.clone();
         // Never a fresh pulse beside an old board.
         if trouble.is_none() && pulse != last.pulse {

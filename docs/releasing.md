@@ -14,6 +14,14 @@ prlane releases use a Git tag, crates.io Trusted Publishing, and a matching GitH
 
 This gives the workflow a short-lived publishing token and avoids storing a crates.io token in GitHub Secrets.
 
+## Protection
+
+These settings on GitHub apply to everyone, the maintainer included.
+
+- `main` changes only through a pull request that is up to date, with every conversation resolved and the checks `check` and `Conventional Commits in English` passed. It cannot be deleted or force-pushed, and its history stays linear, so pull requests are squashed or rebased.
+- Tags that start with `v` cannot be moved or deleted. After a mistake, release a new version.
+- Only such a tag can use the `release` environment, and only after approval.
+
 ## Choosing the version
 
 prlane follows [Semantic Versioning](https://semver.org/). While the version starts with `0.`, Cargo treats the middle number as the breaking one, so a change that breaks existing use bumps `0.Y.0` and everything else bumps the patch.
@@ -31,7 +39,7 @@ Dependabot proposes crate, GitHub Actions, and toolchain updates each month, at 
 - `prlane doctor` on a real account shows costs close to the table in [Architecture](architecture.md#fetching).
 - `cargo package --list` shows nothing unexpected.
 
-Update the version in `Cargo.toml` and `Cargo.lock`, then add the release notes and date to `CHANGELOG.md`. Commit to `main`, wait for CI, and push an annotated tag.
+Update the version in `Cargo.toml` and `Cargo.lock`, then add the release notes and date to `CHANGELOG.md`. Merge that into `main` through a pull request, wait for CI, and push an annotated tag on the merged commit.
 
 ```bash
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
