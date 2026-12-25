@@ -243,7 +243,7 @@ def the_window_can_change_at_any_time(c):
     s = c.open()
     s.wait("Sample change number 1")
     for rows, cols, want in [(34, 60, "In review"), (12, 40, "Review 3"), (5, 20, "Please"),
-                             (9, 24, "Work 0"), (24, 80, "In review"), (40, 130, "In review")]:
+                             (9, 24, "Action 0"), (24, 80, "In review"), (40, 130, "In review")]:
         s.raw = b""
         s.resize(rows, cols)
         s.wait(want, 5)

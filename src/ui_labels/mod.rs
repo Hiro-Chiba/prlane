@@ -1,6 +1,6 @@
 //! Every word this tool shows. No other module contains display text.
 //!
-//! To add a language, copy `ja.rs`, translate it and add one line to `ALL`.
+//! To add a language, copy `en.rs`, translate it and add one line to `ALL`.
 //! `Labels` has no optional fields, so a missing phrase does not compile.
 //! Phrases that take values are functions, which leaves word order and plural
 //! forms to each language.
@@ -77,7 +77,9 @@ pub struct Labels {
     pub on_hold_for: fn(&str) -> String,
     pub followups: fn(usize) -> String,
 
-    /// The same in at most 14 cells, for narrow lanes.
+    /// The same for the narrowest lane, whose rows have 14 cells. What is left
+    /// beside a blank and the widest usual age, such as `23時間` or `260d`, is 7
+    /// cells in Japanese and 9 in English. A test checks it.
     pub short: Short,
 
     // Keys, shown as (key, what it does)
@@ -171,7 +173,6 @@ pub struct Labels {
     pub status_not_running: &'static str,
     pub status_not_found: fn(&str) -> String,
     pub status_ambiguous: fn(&str, &str) -> String,
-    pub status_summary: fn([usize; 4], u32) -> String,
 
     // doctor
     pub doctor_login: fn(&str, &str) -> String,
@@ -205,6 +206,7 @@ pub struct Short {
     pub in_merge_queue: &'static str,
     pub approved: &'static str,
     pub no_review_needed: &'static str,
+    pub no_review_no_ci: &'static str,
     pub followups: fn(usize) -> String,
 }
 
@@ -235,9 +237,13 @@ pub fn choose(setting: Option<&str>) -> &'static Labels {
 }
 
 fn pick(all: &[(&str, &'static Labels)], wanted: Option<String>) -> &'static Labels {
-    let wanted = wanted.unwrap_or_default().to_lowercase();
-    all.iter()
-        .find(|(code, _)| wanted.split(['_', '-', '.']).next() == Some(*code))
+    let wanted = wanted.unwrap_or_default().to_lowercase().replace('_', "-");
+    let full = wanted.split(['.', '@']).next().unwrap_or_default();
+    let language = full.split('-').next().unwrap_or_default();
+    // The region comes first, so that zh-tw and zh-cn can both exist.
+    [full, language]
+        .iter()
+        .find_map(|w| all.iter().find(|(code, _)| code == w))
         .unwrap_or(&all[0])
         .1
 }
@@ -255,6 +261,18 @@ mod tests {
         assert_eq!(now(Some("fr_FR.UTF-8")), "now");
         assert_eq!(now(Some("C")), "now");
         assert_eq!(now(None), "now");
+    }
+
+    #[test]
+    fn a_region_wins_over_its_language() {
+        let all = [
+            ("en", &en::LABELS),
+            ("ja-jp", &ja::LABELS),
+            ("ja", &en::LABELS),
+        ];
+        let now = |s: &str| pick(&all, Some(s.to_owned())).now;
+        assert_eq!(now("ja_JP.UTF-8"), "今");
+        assert_eq!(now("ja_XX.UTF-8"), "now");
     }
 
     /// Display text belongs in this folder. Tests and comments are exempt.

@@ -942,25 +942,25 @@ mod tests {
         let s = shot(&mut app(now), 120, 30, now, 0);
         let all = s.join("\n");
         for want in [
-            "今月のマージ",
+            "今月のマージ数",
             "@you 全リポジトリ",
-            "今日 2 本",
-            "● たった今 更新",
-            "┍━ 私の作業待ち 3 ",
+            "本日のマージ 2 件",
+            "● 最新の状態",
+            "┍━ 要対応 3 ",
             "┌─ レビュー待ち 2 ",
-            "┌─ マージできる 2 ",
-            "┌─ マージ済み 今日 2 ",
+            "┌─ マージ可能 2 ",
+            "┌─ 本日マージ済み 2 ",
             "#142 検索の絞り込み",
             "指摘 2件",
             "5時間",
-            "CI失敗 unit-test",
+            "CI失敗: unit-test",
             "2時間",
             "mikaさん",
             "1日",
-            "承認・CI成功",
+            "承認済み・CI成功",
             "3時間",
-            "別PRの宿題 1件",
-            "jk 上下に送る  hl レーン",
+            "後続対応 1件",
+            "jk スクロール  hl レーン",
             "q 終了",
         ] {
             assert!(all.contains(want), "{want}\n{all}");
@@ -1134,6 +1134,22 @@ mod tests {
                     let used = width(&s) + 1 + width(shown.unwrap());
                     assert!(used <= 14, "{lang} {reason:?} {s} {full}");
                 }
+            }
+            // The ones that the cards above cannot show.
+            let s = &l.short;
+            let room = 14 - 1 - width(&(l.hours)(23));
+            for name in [
+                (s.parent_first)(142),
+                (s.comments)(12),
+                s.details_missing.to_owned(),
+                s.ci_running.to_owned(),
+                s.no_review_no_ci.to_owned(),
+            ] {
+                assert!(width(&name) <= room.min(9), "{lang} {name}");
+            }
+            // Beside the time or the day of a merge.
+            for name in [s.merged.to_owned(), (s.followups)(9)] {
+                assert!(width(&name) + 1 + 5 <= 14, "{lang} {name}");
             }
         }
     }
@@ -1424,8 +1440,8 @@ mod tests {
         let now = text::now();
         let mut a = app(now);
         let s = shot(&mut a, 60, 20, now, 0);
-        let y = s.iter().position(|r| r.contains("マージできる")).unwrap();
-        let x = width(&s[y][..s[y].find("マージできる").unwrap()]);
+        let y = s.iter().position(|r| r.contains("マージ可能")).unwrap();
+        let x = width(&s[y][..s[y].find("マージ可能").unwrap()]);
         a.mouse(at(CLICK, (x as u16, y as u16)), 0);
         assert_eq!(a.col, 2);
     }
@@ -1484,7 +1500,7 @@ mod tests {
         a.pulse.error = Some(a.labels.offline.to_owned());
         a.pulse.next_try_at = now + 12;
         let s = shot(&mut a, 120, 30, now, 0).join("\n");
-        assert!(s.contains("通信できません · 12秒後に再試行"), "{s}");
+        assert!(s.contains("GitHubに接続できません · 12秒後に再試行"), "{s}");
         assert!(s.contains("#142"));
     }
 }

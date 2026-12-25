@@ -9,7 +9,7 @@
 
 **Your pull requests, each in its lane.**
 
-![prlane: a card slides from "Needs my work" to "In review"](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
+![prlane: a card slides from "Needs action" to "In review"](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
 
 A terminal kanban board for your own GitHub pull requests. It checks every five seconds, and cards slide to their new lane when something changes.
 
@@ -36,7 +36,7 @@ prlane status --json   # Read the saved board from a script
 
 | Lane | What is in it |
 | --- | --- |
-| Needs my work | Review comments, failed CI, conflicts, drafts, no reviewer yet |
+| Needs action | Review comments, failed CI, conflicts, drafts, no reviewer yet |
 | In review | Waiting for a reviewer or for CI |
 | Ready to merge | Approved, CI passed, no conflicts |
 | Merged today | Today's merges, and older ones with follow-ups left |

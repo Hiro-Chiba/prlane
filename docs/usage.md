@@ -33,7 +33,7 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 
 | Lane | What puts a pull request there |
 | --- | --- |
-| Needs my work | A conflict, failed CI, requested changes, a comment you have not answered, a branch that has to catch up, a merge rule that is not met, no reviewer, a review that has to be requested again, a draft |
+| Needs action | A conflict, failed CI, requested changes, a comment you have not answered, a branch that has to catch up, a merge rule that is not met, no reviewer, a review that has to be requested again, a draft |
 | In review | Someone was asked to review, CI is running after an approval, GitHub is still checking for conflicts, the pull request it is based on is still open, or it is in the merge queue |
 | Ready to merge | Approved, CI passed or absent, and GitHub says it can be merged. In your own repositories no review is needed |
 | Merged today | Merged since midnight, and older ones with follow-ups left, for up to 14 days |
@@ -54,12 +54,12 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 | `g` `G` | First or last card |
 | `Enter` | Details: reviewers, failed checks, open comments |
 | `o` / click on a title | Open in the browser |
-| `p` | Put on hold, or release |
+| `p` | Put on hold, or resume |
 | `d` | Mark follow-ups done, or undo |
 | `x` | Exclude this repository |
 | `u` | Undo the last exclusion |
 | `e` | Choose repositories to exclude |
-| `c` | Space between cards: automatic, tight, roomy |
+| `c` | Space between cards: auto, compact, roomy |
 | `r` | Refresh now |
 | `q` | Quit |
 
@@ -155,5 +155,5 @@ The token comes from `gh auth token` and stays in memory. It is never written to
 ## When something is off
 
 - **Pull requests are missing.** An organization with single sign-on may need your approval for the GitHub CLI. prlane says so above the lanes. GitHub's search can also take a while to list a new pull request.
-- **"saving rate limit".** The limit of 5,000 points an hour is shared with `gh` and every other tool that uses your account. prlane slows down by itself and leaves a tenth for the others.
+- **"rate limit low".** The limit of 5,000 points an hour is shared with `gh` and every other tool that uses your account. prlane slows down by itself and leaves a tenth for the others.
 - **The board is old although prlane is open.** If you stopped it with `Ctrl+Z`, it still holds the lock. Bring it back with `fg`, or quit it.

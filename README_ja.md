@@ -9,9 +9,9 @@
 
 **あなたのPRを、いるべきレーンへ。**
 
-![カードが「私の作業待ち」から「レビュー待ち」へ移るprlane](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
+![カードが「要対応」から「レビュー待ち」へ移るprlane](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
 
-自分のGitHub PRを見張る、ターミナルのカンバンです。5秒ごとに確かめ、変化があるとカードが次のレーンへなめらかに移ります。
+自分のGitHub PRの状況を確認できる、ターミナルのカンバンです。5秒ごとに確かめ、変化があるとカードが次のレーンへなめらかに移ります。
 
 [English](README.md) · [ダウンロード](https://github.com/Hiro-Chiba/prlane/releases/latest) · [使い方ガイド](docs/usage_ja.md)
 
@@ -29,17 +29,17 @@ Rust 1.93以降が必要です。Rustなしで使うなら、[macOS・Linux・Wi
 
 ```bash
 prlane                 # カンバンを開く
-prlane demo            # 架空のデータで試す
+prlane demo            # サンプルデータで試す
 prlane watch           # 画面なしで更新を続ける
 prlane status --json   # 保存した状況をスクリプトから読む
 ```
 
 | レーン | 入るもの |
 | --- | --- |
-| 私の作業待ち | 指摘、CI失敗、コンフリクト、下書き、レビュー依頼がまだのもの |
+| 要対応 | 未返信の指摘、CI失敗、競合、下書き、レビュー依頼が必要なもの |
 | レビュー待ち | レビューかCIの完了を待っているもの |
-| マージできる | 承認済み、CI成功、コンフリクトなし |
-| マージ済み 今日 | 今日マージしたもの。「別PRで」の宿題が残るものは翌日以降も |
+| マージ可能 | 承認済み、CI成功、競合なし |
+| 本日マージ済み | 本日マージしたもの。後続対応が残るものは翌日以降も表示 |
 
 | キー | 操作 |
 | --- | --- |
@@ -54,11 +54,11 @@ prlaneはGitHubを読むだけです。マージ、コメント、PRの変更は
 
 ## スクリプトとAIエージェントから使う
 
-`prlane status --json`は、手元に保存した状況を出します。GitHubには問い合わせないので、すぐに返り、利用枠も使いません。
+`prlane status --json`は、手元に保存した状況を出します。GitHubには問い合わせないので、すぐに返り、レート制限にも影響しません。
 
 ```bash
 prlane status --json                       # 開いているPRと、次にやること
-prlane status --json web-app#142           # 1つのPRと、返事待ちの指摘
+prlane status --json web-app#142           # 1つのPRと、未返信の指摘
 prlane status --json --column needs_work   # 1つのレーン
 ```
 

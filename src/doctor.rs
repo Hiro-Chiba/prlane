@@ -4,7 +4,7 @@ use crate::client::{Github, Reply, Transport};
 use crate::config::Config;
 use crate::files::Paths;
 use crate::query::{self, Light, ListData, NodesData, RateLimit, RawDetail};
-use crate::text::{day_start, hm, iso, month_start, now};
+use crate::text::{day_start, hm, iso, month_start, now, width};
 use serde_json::json;
 use std::time::Instant;
 
@@ -18,6 +18,12 @@ pub fn run(cfg: &Config, host: &str, paths: &Paths) -> Result<String, String> {
     let mut net = Github::connect(host).map_err(fail)?;
     let mut out = Vec::new();
     let t = now();
+    let names = [l.doctor_list, l.doctor_watch, l.doctor_detail];
+    let widest = names.map(width).into_iter().max().unwrap_or(0);
+    let row = |name: &str, prs, cost, ms| {
+        let pad = " ".repeat(widest - width(name));
+        (l.doctor_row)(&format!("{name}{pad}"), prs, cost, ms)
+    };
     let merged = |from| format!("is:pr is:merged author:@me merged:>={}", iso(from));
 
     let clock = Instant::now();
@@ -48,7 +54,7 @@ pub fn run(cfg: &Config, host: &str, paths: &Paths) -> Result<String, String> {
         .collect();
     let listed = open.len() + r.data.merged.nodes.len();
     let list_cost = cost(&r.data.rate_limit);
-    out.push((l.doctor_row)(l.doctor_list, listed, list_cost, list_ms));
+    out.push(row(l.doctor_list, listed, list_cost, list_ms));
     let mut last = r.data.rate_limit;
     let (mut watch_cost, mut detail_cost) = (1, 0);
 
@@ -59,7 +65,7 @@ pub fn run(cfg: &Config, host: &str, paths: &Paths) -> Result<String, String> {
             .map_err(fail)?;
         let ms = clock.elapsed().as_millis() as u64;
         watch_cost = cost(&r.data.rate_limit);
-        out.push((l.doctor_row)(l.doctor_watch, open.len(), watch_cost, ms));
+        out.push(row(l.doctor_watch, open.len(), watch_cost, ms));
 
         let ids = &open[..open.len().min(query::DETAIL_MAX)];
         let clock = Instant::now();
@@ -71,7 +77,7 @@ pub fn run(cfg: &Config, host: &str, paths: &Paths) -> Result<String, String> {
             .map_err(fail)?;
         let ms = clock.elapsed().as_millis() as u64;
         detail_cost = cost(&r.data.rate_limit);
-        out.push((l.doctor_row)(l.doctor_detail, ids.len(), detail_cost, ms));
+        out.push(row(l.doctor_detail, ids.len(), detail_cost, ms));
         last = r.data.rate_limit;
     }
 

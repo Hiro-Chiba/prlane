@@ -484,7 +484,7 @@ pub fn why(pr: &Pr, now: Ts, l: &Labels) -> Line {
         Reason::Approved if pr.ci == Ci::None => two(l.approved_no_ci, short.approved),
         Reason::Approved => two(l.approved, short.approved),
         Reason::NoReviewNeeded if pr.ci == Ci::None => {
-            two(l.no_review_needed, short.no_review_needed)
+            two(l.no_review_needed, short.no_review_no_ci)
         }
         Reason::NoReviewNeeded => two(l.no_review_needed, short.no_review_needed),
         Reason::Merged => two(l.merged, short.merged),

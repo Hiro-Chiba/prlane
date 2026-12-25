@@ -21,20 +21,20 @@ The first line that applies decides. Everything else that applies is shown next 
 | --- | --- |
 | Merged | Merged today |
 | Closed | Off the board |
-| Draft | Needs my work, at the bottom |
-| Conflict | Needs my work |
-| CI failed, required or not | Needs my work |
-| Changes requested by someone who has not been asked again | Needs my work |
-| Not approved, and a comment waits for my answer | Needs my work |
+| Draft | Needs action, at the bottom |
+| Conflict | Needs action |
+| CI failed, required or not | Needs action |
+| Changes requested by someone who has not been asked again | Needs action |
+| Not approved, and a comment waits for my answer | Needs action |
 | In the merge queue | In review |
 | Approved, CI running | In review |
 | Approved, based on another open pull request of mine | In review |
 | Approved, mergeability unknown | In review |
-| Approved, behind its base where that is not allowed | Needs my work |
-| Approved, blocked by a rule | Needs my work |
+| Approved, behind its base where that is not allowed | Needs action |
+| Approved, blocked by a rule | Needs action |
 | Approved, nothing in the way | Ready to merge |
 | Someone is asked to review | In review |
-| Nobody is asked, or not again after a review | Needs my work |
+| Nobody is asked, or not again after a review | Needs action |
 
 "Approved" is GitHub's own decision. Where a repository requires no review, one approval and no open request for changes counts, and in a repository that belongs to me nothing is needed.
 

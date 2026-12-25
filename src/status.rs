@@ -388,8 +388,10 @@ fn plain(
     let mut out = String::new();
     if !single {
         let n = |i: usize| cols[i].len();
-        out = (l.status_summary)([n(0), n(1), n(2), today], board.month_merged);
-        out.push('\n');
+        for (name, n) in l.columns_short.iter().zip([n(0), n(1), n(2), today]) {
+            out.push_str(&format!("{name} {n}  "));
+        }
+        out.push_str(&format!("{} {}\n", l.month_merged, board.month_merged));
     }
     let mut last = None;
     for pr in chosen {
