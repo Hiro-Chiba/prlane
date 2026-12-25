@@ -172,10 +172,6 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
             // After the files, because the screen reads conversations there.
             (self.publish)(Update::Board(Arc::new(engine.board().clone())));
         }
-        if dirty || last.board_failed {
-            trouble = self.paths.save_board(engine.board()).err();
-            last.board_failed = trouble.is_some();
-        }
         let mut pulse = engine.pulse.clone();
         // Never a fresh pulse beside an old board.
         if trouble.is_none() && pulse != last.pulse {
@@ -348,13 +344,24 @@ mod tests {
         paths.prepare().unwrap();
         let place = paths.data_dir().join("talks");
         fs::write(&place, "in the way").unwrap();
+        let (_keep, commands) = mpsc::channel();
+        let mut r = Runner {
+            paths: paths.clone(),
+            cfg: Config::default(),
+            host: "github.com".into(),
+            commands,
+            publish: |_| true,
+        };
         let mut e = crate::engine::tests::loaded();
+        let mut saved = Saved::default();
         assert_eq!(e.talks.len(), 2);
-        assert!(save_talks(&paths, &mut e).is_err());
+        r.save(&mut e, &mut saved).unwrap();
         assert_eq!(e.talks.len(), 2);
+        assert!(paths.load_board().is_none() && paths.load_pulse().is_none());
         fs::remove_file(&place).unwrap();
-        save_talks(&paths, &mut e).unwrap();
+        r.save(&mut e, &mut saved).unwrap();
         assert!(e.talks.is_empty());
+        assert_eq!(paths.load_board().as_ref(), Some(e.board()));
         assert!(e.board().prs.iter().all(|p| paths.load_talk(p).is_some()));
     }
 }
