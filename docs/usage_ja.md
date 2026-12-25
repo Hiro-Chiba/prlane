@@ -125,7 +125,7 @@ CLAUDE.mdやAGENTS.mdには、次の文を貼れます。
 
 ## 設定
 
-`prlane config`で、設定と保存場所が出ます。変更は、開いているカンバンにもすぐ反映されます。
+`prlane config`で、設定と保存場所が出ます。`host`以外の変更は、開いているカンバンにもすぐ反映されます。
 
 ```bash
 prlane config --exclude owner/name --exclude owner/other

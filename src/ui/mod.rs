@@ -35,7 +35,7 @@ enum Signal {
 /// Where the loop sends what the keys asked for.
 trait Outside {
     fn refresh(&mut self);
-    fn save_config(&mut self, cfg: &Config) -> Result<(), String>;
+    fn save_config(&mut self, edit: &app::ConfigEdit, cfg: &Config) -> Result<(), String>;
     fn edit_local(&mut self, edit: app::LocalEdit, local: &mut Local) -> io::Result<()>;
 }
 
@@ -48,9 +48,13 @@ impl Outside for Live {
     fn refresh(&mut self) {
         let _ = self.commands.send(Cmd::Refresh);
     }
-    fn save_config(&mut self, cfg: &Config) -> Result<(), String> {
-        cfg.save(&self.paths.config_file())
-            .map_err(|e| e.message(cfg.labels()))?;
+    fn save_config(&mut self, edit: &app::ConfigEdit, cfg: &Config) -> Result<(), String> {
+        let file = self.paths.config_file();
+        let saved = Config::load(&file).and_then(|mut c| {
+            edit.apply(&mut c);
+            c.save(&file)
+        });
+        saved.map_err(|e| e.message(cfg.labels()))?;
         let _ = self.commands.send(Cmd::Reload);
         Ok(())
     }
@@ -65,7 +69,7 @@ struct Demo;
 
 impl Outside for Demo {
     fn refresh(&mut self) {}
-    fn save_config(&mut self, _: &Config) -> Result<(), String> {
+    fn save_config(&mut self, _: &app::ConfigEdit, _: &Config) -> Result<(), String> {
         Ok(())
     }
     fn edit_local(&mut self, edit: app::LocalEdit, local: &mut Local) -> io::Result<()> {
@@ -190,21 +194,29 @@ fn enter(mouse: bool) -> io::Result<DefaultTerminal> {
     }));
     execute!(io::stdout(), event::EnableFocusChange)?;
     if mouse {
-        #[cfg(windows)]
-        execute!(io::stdout(), event::EnableMouseCapture)?;
-        #[cfg(not(windows))]
-        execute!(io::stdout(), Print(MOUSE_ON))?;
+        catch_clicks(true)?;
     }
     Ok(term)
 }
 
 fn leave() {
     let _ = execute!(io::stdout(), event::DisableFocusChange);
-    #[cfg(windows)]
-    let _ = execute!(io::stdout(), event::DisableMouseCapture);
-    #[cfg(not(windows))]
-    let _ = execute!(io::stdout(), Print(MOUSE_OFF));
+    let _ = catch_clicks(false);
     ratatui::restore();
+}
+
+#[cfg(windows)]
+fn catch_clicks(on: bool) -> io::Result<()> {
+    if on {
+        execute!(io::stdout(), event::EnableMouseCapture)
+    } else {
+        execute!(io::stdout(), event::DisableMouseCapture)
+    }
+}
+
+#[cfg(not(windows))]
+fn catch_clicks(on: bool) -> io::Result<()> {
+    execute!(io::stdout(), Print(if on { MOUSE_ON } else { MOUSE_OFF }))
 }
 
 /// Leaves the terminal usable when the window closes or `kill` is sent.
@@ -257,6 +269,14 @@ fn events(
                 Signal::Failed(e) => app.pulse.error = Some((app.labels.cannot_save)(&e)),
                 Signal::News(Update::Board(b)) => app.set_board(b, text::now()),
                 Signal::News(Update::Pulse(p)) => app.pulse = p,
+                Signal::News(Update::Local(l)) => app.set_local(l, text::now()),
+                Signal::News(Update::Config(c)) => {
+                    let mouse = app.cfg.mouse;
+                    app.set_config(*c, text::now());
+                    if app.cfg.mouse != mouse {
+                        catch_clicks(app.cfg.mouse)?;
+                    }
+                }
                 Signal::Terminal(Event::FocusLost) => app.focused = false,
                 Signal::Terminal(Event::FocusGained) => app.focused = true,
                 Signal::Terminal(Event::Resize(..)) => app.motion.settle(),
@@ -303,8 +323,8 @@ fn act(
                 app.say((app.labels.cannot_open)(&url), now);
             }
         }
-        Action::SaveConfig => {
-            if let Err(e) = outside.save_config(&app.cfg) {
+        Action::SaveConfig(edit) => {
+            if let Err(e) = outside.save_config(&edit, &app.cfg) {
                 app.say(e, now);
             }
         }

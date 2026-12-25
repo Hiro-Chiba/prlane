@@ -317,6 +317,32 @@ mod tests {
     }
 
     #[test]
+    fn intervals_have_a_lowest_and_a_highest_value() {
+        for (name, low, high) in [("watch_seconds", 5, 3_600), ("list_seconds", 15, 3_600)] {
+            for (n, ok) in [
+                (low - 1, false),
+                (low, true),
+                (high, true),
+                (high + 1, false),
+            ] {
+                let c = Config::parse(&format!("{{\"{name}\": {n}}}"));
+                assert_eq!(c.is_ok(), ok, "{name} {n}");
+            }
+        }
+    }
+
+    /// Settings are never replaced by defaults because the file broke off.
+    #[test]
+    fn a_file_cut_anywhere_is_an_error() {
+        let mut c = Config::default();
+        c.exclude("example/old");
+        let s = serde_json::to_string(&c).unwrap();
+        for (n, _) in s.char_indices() {
+            assert!(Config::parse(&s[..n]).is_err(), "{n}");
+        }
+    }
+
+    #[test]
     fn exclude_and_include_ignore_case() {
         let mut c = Config::default();
         c.exclude("Example/Old");
