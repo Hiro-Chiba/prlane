@@ -62,11 +62,13 @@ prlane only reads from GitHub. It never merges, comments, or changes a pull requ
 
 ```bash
 prlane status --json                       # Everything open, and what to do next
-prlane status --json web-app#142           # One pull request, with its open comments
+prlane status --json web-app#142           # One pull request, with its comments in full
 prlane status --json --column needs_work   # One lane
 ```
 
-[Fields, exit codes, and a note for your CLAUDE.md or AGENTS.md](docs/usage.md#scripts-and-coding-agents).
+`prlane skill` prints a skill that teaches coding agents to look here before they ask GitHub.
+
+[Fields, exit codes, and how to set up an agent](docs/usage.md#scripts-and-coding-agents).
 
 ## Settings
 

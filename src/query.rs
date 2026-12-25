@@ -52,17 +52,17 @@ pub const PROBE: &str = concat!(
 );
 
 pub const DETAIL: &str = "query Detail($ids: [ID!]!, $threads: Int!) { nodes(ids: $ids) { ... on PullRequest { \
-     id headRefOid \
+     id headRefOid body \
      commits(last: 1) { nodes { commit { committedDate } } } \
-     reviews(last: 50) { nodes { state bodyText submittedAt url author { __typename login } commit { oid } } } \
+     reviews(last: 50) { totalCount nodes { state body bodyText submittedAt url author { __typename login } commit { oid } } } \
      opinions: latestOpinionatedReviews(first: 50) { nodes { state submittedAt author { __typename login } commit { oid } } } \
      reviewRequests(first: 30) { nodes { requestedReviewer { ...Reviewer } } } \
      asked: timelineItems(last: 50, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { \
        ... on ReviewRequestedEvent { createdAt requestedReviewer { ...Reviewer } } } } \
      labels(first: 30) { nodes { name } } \
-     comments(last: 30) { nodes { createdAt author { __typename login } } } \
+     comments(last: 30) { totalCount nodes { body createdAt url author { __typename login } } } \
      reviewThreads(last: $threads) { totalCount nodes { isResolved path line \
-       comments(last: 20) { nodes { bodyText createdAt url author { __typename login } } } } } \
+       comments(last: 20) { totalCount nodes { body bodyText diffHunk createdAt url author { __typename login } } } } } \
      } } rateLimit { cost limit remaining resetAt } } \
      fragment Reviewer on RequestedReviewer { __typename ... on User { login } ... on Bot { login } \
        ... on Mannequin { login } ... on Team { name } ... on EnterpriseTeam { name } }";
@@ -84,8 +84,11 @@ pub struct RateLimit {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(bound = "T: Deserialize<'de>")]
+#[serde(rename_all = "camelCase", bound = "T: Deserialize<'de>")]
 pub struct Nodes<T> {
+    /// Only where the query asks for it.
+    #[serde(default)]
+    pub total_count: usize,
     #[serde(deserialize_with = "present")]
     pub nodes: Vec<T>,
 }
@@ -104,7 +107,17 @@ where
 
 impl<T> Default for Nodes<T> {
     fn default() -> Self {
-        Nodes { nodes: Vec::new() }
+        Nodes {
+            total_count: 0,
+            nodes: Vec::new(),
+        }
+    }
+}
+
+impl<T> Nodes<T> {
+    /// How many there are beyond those that were read.
+    pub fn left_out(&self) -> usize {
+        self.total_count.saturating_sub(self.nodes.len())
     }
 }
 
@@ -344,6 +357,9 @@ pub enum ReviewState {
 #[serde(rename_all = "camelCase")]
 pub struct Review {
     pub state: ReviewState,
+    /// As it was written, and without the marks of Markdown.
+    #[serde(default)]
+    pub body: String,
     #[serde(default)]
     pub body_text: String,
     #[serde(default, deserialize_with = "de_opt_ts")]
@@ -381,7 +397,12 @@ pub struct Label {
 #[serde(rename_all = "camelCase")]
 pub struct Comment {
     #[serde(default)]
+    pub body: String,
+    #[serde(default)]
     pub body_text: String,
+    /// The code it is about.
+    #[serde(default)]
+    pub diff_hunk: String,
     #[serde(deserialize_with = "de_ts")]
     pub created_at: Ts,
     #[serde(default)]
@@ -423,6 +444,8 @@ pub struct CommitNode {
 #[serde(rename_all = "camelCase")]
 pub struct RawDetail {
     pub id: String,
+    #[serde(default)]
+    pub body: String,
     pub head_ref_oid: String,
     pub commits: Nodes<CommitNode>,
     pub reviews: Option<Nodes<Review>>,

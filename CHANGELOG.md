@@ -6,6 +6,8 @@ Notable changes to prlane are recorded here.
 
 ### Added
 
+- `prlane status --json` with one pull request brings everything needed to work on it: the description, every open comment in full with its thread and code, and links to failed checks. `--history` adds what was answered or resolved. The list has the address of each pull request.
+- `prlane skill` prints a skill that teaches coding agents to look here before they ask GitHub.
 - `d` settles follow-ups in the details as well, where they can be read.
 - The details name the lane, and not only by color.
 
@@ -19,6 +21,10 @@ Notable changes to prlane are recorded here.
 
 ### Fixed
 
+- `Ctrl+Z` and `fg` bring the board back instead of ending it with an error.
+- Settings, holds, and finished follow-ups changed in one window show in the others, and a board no longer overwrites settings changed elsewhere.
+- A lasting notice no longer hides the names of the lanes in small windows.
+- After a failed write, such as on a full disk, the saved board is written again before it counts as fresh.
 - Scrolling past the end of the details no longer has to be taken back.
 - The details no longer count hidden lines as if they were comments.
 - The repository of a card that just moved is easier to read.

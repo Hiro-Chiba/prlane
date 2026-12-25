@@ -62,11 +62,13 @@ prlaneはGitHubを読むだけです。マージ、コメント、PRの変更は
 
 ```bash
 prlane status --json                       # 開いているPRと、次にやること
-prlane status --json web-app#142           # 1つのPRと、未返信の指摘
+prlane status --json web-app#142           # 1つのPRと、未返信の指摘の全文
 prlane status --json --column needs_work   # 1つのレーン
 ```
 
-[項目、終了コード、CLAUDE.mdやAGENTS.mdに貼れる説明文](docs/usage_ja.md#スクリプトとaiエージェント)。
+`prlane skill`は、GitHubに問い合わせる前にここを見るよう、AIエージェントに教えるスキルを出力します。
+
+[項目、終了コード、エージェントへの設定](docs/usage_ja.md#スクリプトとaiエージェント)。
 
 ## 設定
 

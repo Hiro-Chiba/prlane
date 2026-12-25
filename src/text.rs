@@ -39,6 +39,37 @@ pub fn clean(s: &str) -> String {
     out
 }
 
+/// Like `clean`, but keeps the lines, their indent and tabs, for texts and code.
+pub fn clean_lines(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for line in s.lines() {
+        for c in line.chars() {
+            match c {
+                '\t' => out.push(c),
+                c if c.is_whitespace() || c == '\u{2800}' => out.push(' '),
+                c if c.is_control() || is_invisible(c) => {}
+                c => out.push(c),
+            }
+        }
+        out.truncate(out.trim_end_matches([' ', '\t']).len());
+        out.push('\n');
+    }
+    let end = out.trim_end().len();
+    out.truncate(end);
+    let start = out.len() - out.trim_start_matches('\n').len();
+    out.split_off(start)
+}
+
+/// At most `max` characters, and how many were left out.
+pub fn cut(mut s: String, max: usize) -> (String, usize) {
+    let Some((at, _)) = s.char_indices().nth(max) else {
+        return (s, 0);
+    };
+    let rest = s[at..].chars().count();
+    s.truncate(at);
+    (s, rest)
+}
+
 /// Characters that show nothing but change the meaning, such as zero width and bidirectional ones.
 fn is_invisible(c: char) -> bool {
     matches!(c,
@@ -234,6 +265,30 @@ mod tests {
         assert_eq!(clean("abc\u{202e}fdp.exe"), "abcfdp.exe");
         assert_eq!(clean("  日本 語\t\r\n続き  "), "日本 語 続き");
         assert_eq!(clean("x\u{200b}\u{feff}y\u{e0041}"), "xy");
+    }
+
+    #[test]
+    fn clean_lines_keeps_the_shape_only() {
+        assert_eq!(
+            clean_lines("\n\r\na  b \t\r\n\n\tif x {\u{3000}y\n\n"),
+            "a  b\n\n\tif x { y"
+        );
+        assert_eq!(clean_lines("  indent\n    more"), "  indent\n    more");
+        for s in ["", "\n", " \t\n ", "\u{200b}"] {
+            assert_eq!(clean_lines(s), "", "{s:?}");
+        }
+    }
+
+    #[test]
+    fn cut_counts_characters() {
+        for (max, want, left) in [
+            (0, "", 3),
+            (2, "日本", 1),
+            (3, "日本語", 0),
+            (4, "日本語", 0),
+        ] {
+            assert_eq!(cut("日本語".into(), max), (want.to_owned(), left));
+        }
     }
 
     #[test]

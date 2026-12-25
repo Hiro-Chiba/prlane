@@ -68,11 +68,12 @@ class FakeGithub:
         }
         self.details[f"PR_{n}"] = {
             "id": f"PR_{n}", "headRefOid": f"{n:040x}",
+            "body": f"What change {n} is for.\n\n- one\n- two",
             "commits": {"nodes": [{"commit": {"committedDate": iso(at)}}]},
-            "reviews": {"nodes": []}, "opinions": {"nodes": []},
+            "reviews": {"totalCount": 0, "nodes": []}, "opinions": {"nodes": []},
             "reviewRequests": {"nodes": [{"requestedReviewer": user("mika")}]},
             "asked": {"nodes": [{"createdAt": iso(at), "requestedReviewer": user("mika")}]},
-            "labels": {"nodes": []}, "comments": {"nodes": []},
+            "labels": {"nodes": []}, "comments": {"totalCount": 0, "nodes": []},
             "reviewThreads": {"totalCount": 0, "nodes": []},
         }
 
@@ -84,7 +85,7 @@ class FakeGithub:
         with self.lock:
             d = self.details[f"PR_{n}"]
             d["reviewRequests"]["nodes"] = []
-            review = {"state": "APPROVED", "bodyText": "", "submittedAt": iso(time.time()),
+            review = {"state": "APPROVED", "body": "", "bodyText": "", "submittedAt": iso(time.time()),
                       "url": "https://github.com/x", "author": user("mika"),
                       "commit": {"oid": f"{n:040x}"}}
             d["opinions"]["nodes"] = d["reviews"]["nodes"] = [review]
@@ -92,10 +93,11 @@ class FakeGithub:
 
     def comment(self, n, count=1, text="Could this be simpler?"):
         with self.lock:
-            note = {"bodyText": text, "createdAt": iso(time.time()),
+            note = {"body": text, "bodyText": text, "createdAt": iso(time.time()),
+                    "diffHunk": "@@ -5,3 +5,4 @@ fn main() {\n     let a = 1;\n+    let b = a;",
                     "url": "https://github.com/x", "author": user("ken")}
             thread = {"isResolved": False, "path": "src/main.rs", "line": 7,
-                      "comments": {"nodes": [note]}}
+                      "comments": {"totalCount": 1, "nodes": [note]}}
             self.details[f"PR_{n}"]["reviewThreads"] = {
                 "totalCount": count, "nodes": [thread] * count}
         self.change(n)

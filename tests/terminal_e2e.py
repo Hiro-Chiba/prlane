@@ -273,6 +273,32 @@ def the_window_can_change_at_any_time(c):
     assert s.ended() == 0
 
 
+def an_agent_needs_no_other_source(c):
+    """From the list to the code to change, without another question to GitHub."""
+    text = "Could this be simpler?\n\n```suggestion\n\tlet b = 2;\n```\n" + "Because. " * 100
+    c.github.comment(2, 1, text)
+    s = c.open()
+    s.wait("Needs action 1")
+    asked = len(c.github.calls)
+    code, v = c.status("--column", "needs_work")
+    row = v["prs"][0]
+    assert code == 0 and row["next"] == "answer_comments", row
+    code, v = c.status(row["url"])
+    pr = v["prs"][0]
+    [note] = pr["comments"]
+    assert note["text_untrusted"] == text.strip(), note
+    assert (note["path"], note["line"]) == ("src/main.rs", 7), note
+    assert "let b = a;" in note["diff_untrusted"] and note["url"].startswith("https://"), note
+    assert pr["description_untrusted"].startswith("What change 2 is for."), pr
+    assert pr["branch"] and pr["mergeability"] and pr["ci"] == "passed", pr
+    r = c.run("status", "--json", "--history")
+    assert r.returncode == 2, "history of everything"
+    assert len(c.github.calls) - asked <= 1, "asked GitHub"
+    s.press("q")
+    assert s.ended() == 0
+    assert len(os.listdir(os.path.join(c.home, "data", "talks"))) == 3
+
+
 def settings_reach_an_open_board(c):
     """A change made in another terminal shows at once and is not lost when
     the board saves a setting of its own."""
@@ -340,11 +366,15 @@ def status_never_asks_github(c):
     assert c.status("--max-age", "0")[0] in (0, 3)
     assert c.status("nothing#99")[0] == 5
     assert c.run("status", "--column", "bogus").returncode == 2
-    data = os.path.join(c.home, "data")
-    for name in os.listdir(data):
-        path = os.path.join(data, name)
-        assert os.stat(path).st_mode & 0o077 == 0, name
-        assert "fake" not in open(path).read(), "token on disk"
+    found = 0
+    for folder, _, names in os.walk(os.path.join(c.home, "data")):
+        assert os.stat(folder).st_mode & 0o077 == 0, folder
+        for name in names:
+            path = os.path.join(folder, name)
+            assert os.stat(path).st_mode & 0o077 == 0, name
+            assert "fake" not in open(path).read(), "token on disk"
+            found += 1
+    assert found > 3 + 2, "looked at too few files"
 
 
 def watch_updates_without_a_screen(c):
@@ -402,7 +432,7 @@ def demo_needs_no_network(c):
 CASES = [
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
     offline_keeps_the_last_board, exclusion_is_saved_and_undone, a_click_opens_the_pull_request,
-    the_window_can_change_at_any_time, settings_reach_an_open_board, notes_reach_the_other_window,
+    the_window_can_change_at_any_time, an_agent_needs_no_other_source, settings_reach_an_open_board, notes_reach_the_other_window,
     a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, demo_needs_no_network, it_can_be_put_aside_and_brought_back,

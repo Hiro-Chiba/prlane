@@ -13,6 +13,7 @@ use crate::model::{Board, FILE_VERSION, Pulse};
 use crate::pace::{Pace, Quota};
 use crate::query::{self, *};
 use crate::store::Store;
+use crate::talk::{self, Talk};
 use crate::text::{Ts, day_start, iso, month_start};
 use crate::ui_labels::Labels;
 use serde_json::json;
@@ -87,6 +88,8 @@ pub struct Engine<T> {
     last_now: Ts,
     dirty: bool,
     renewed: bool,
+    /// Conversations that wait to be written. They are not kept in memory.
+    pub talks: Vec<Talk>,
 }
 
 impl<T: Transport> Engine<T> {
@@ -126,6 +129,7 @@ impl<T: Transport> Engine<T> {
             last_now: 0,
             dirty: false,
             renewed: false,
+            talks: Vec::new(),
         }
     }
 
@@ -323,6 +327,9 @@ impl<T: Transport> Engine<T> {
                     {
                         me.wide.push(raw.id.clone());
                     }
+                    let t = talk::talk(&raw, &viewer, &me.rules, &d);
+                    me.talks.retain(|o| o.id != t.id);
+                    me.talks.push(t);
                     me.store.apply_detail(&raw.id, d, now);
                 });
                 self.batch = (self.batch + 1).min(DETAIL_MAX);

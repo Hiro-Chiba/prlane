@@ -102,7 +102,17 @@ pub struct Labels {
     pub review_approved: &'static str,
     pub review_changes: &'static str,
     pub review_pending: &'static str,
+    pub review_dismissed: &'static str,
     pub bot: &'static str,
+    /// Whose turn it is in a thread, or what kind of comment it is.
+    pub talk_waiting: &'static str,
+    pub talk_answered: &'static str,
+    pub talk_resolved: &'static str,
+    pub talk_not_counted: &'static str,
+    pub talk_comment: &'static str,
+    /// The rest of a long text, or older comments, are only on GitHub.
+    pub text_cut: fn(usize) -> String,
+    pub on_github: fn(usize) -> String,
     pub detail_footer: &'static [(&'static str, &'static str)],
     /// Added when there are follow-ups.
     pub detail_done: (&'static str, &'static str),
@@ -158,6 +168,7 @@ pub struct Labels {
     pub cli_status_after: &'static str,
     pub cli_status_target: &'static str,
     pub cli_status_json: &'static str,
+    pub cli_status_history: &'static str,
     pub cli_status_column: &'static str,
     pub cli_status_branch: &'static str,
     pub cli_status_max_age: &'static str,
@@ -171,6 +182,7 @@ pub struct Labels {
     pub cli_config_ascii: &'static str,
     pub cli_config_lang: &'static str,
     pub cli_doctor: &'static str,
+    pub cli_skill: &'static str,
     pub cli_demo: &'static str,
     pub cli_demo_merged: &'static str,
     pub watch_started: fn(&str) -> String,
@@ -181,6 +193,7 @@ pub struct Labels {
     pub status_not_running: &'static str,
     pub status_not_found: fn(&str) -> String,
     pub status_ambiguous: fn(&str, &str) -> String,
+    pub status_history: fn(usize) -> String,
 
     // doctor
     pub doctor_login: fn(&str, &str) -> String,

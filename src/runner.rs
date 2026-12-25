@@ -162,14 +162,15 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
     fn save<T: Transport>(&mut self, engine: &mut Engine<T>, last: &mut Saved) -> io::Result<()> {
         // The full disk or read-only home of a moment should not stop the
         // screen, so failing to save only shows as a warning.
-        let mut trouble = None;
         let dirty = engine.take_dirty();
-        if dirty {
-            (self.publish)(Update::Board(Arc::new(engine.board().clone())));
+        let mut trouble = save_talks(&self.paths, engine).err();
+        if trouble.is_none() && (dirty || last.board_failed) {
+            trouble = save_board(&self.paths, engine.board()).err();
         }
-        if dirty || last.board_failed {
-            trouble = self.paths.save_board(engine.board()).err();
-            last.board_failed = trouble.is_some();
+        last.board_failed = trouble.is_some();
+        if dirty {
+            // After the files, because the screen reads conversations there.
+            (self.publish)(Update::Board(Arc::new(engine.board().clone())));
         }
         let mut pulse = engine.pulse.clone();
         // Never a fresh pulse beside an old board.
@@ -239,6 +240,23 @@ fn until(at: Ts) -> Duration {
     Duration::from_millis((at * 1_000 - now).max(10) as u64)
 }
 
+/// Goes before the board, so that the board never tells of a conversation that
+/// is not there yet. What could not be written stays for the next time.
+fn save_talks<T: Transport>(paths: &Paths, engine: &mut Engine<T>) -> io::Result<()> {
+    while let Some(t) = engine.talks.last() {
+        if let Some(pr) = engine.board().prs.iter().find(|p| p.id == t.id) {
+            paths.save_talk(pr, t)?;
+        }
+        engine.talks.pop();
+    }
+    Ok(())
+}
+
+fn save_board(paths: &Paths, b: &Board) -> io::Result<()> {
+    paths.save_board(b)?;
+    paths.prune_talks(b)
+}
+
 /// One round without a screen, for `status --refresh`. If another process is
 /// fetching, asks it and waits.
 pub fn refresh_once(paths: &Paths, cfg: &Config, host: &str) -> Result<(), String> {
@@ -276,7 +294,8 @@ pub fn refresh_once(paths: &Paths, cfg: &Config, host: &str) -> Result<(), Strin
             break Err(cfg.labels().timed_out.into());
         }
     };
-    paths.save_board(engine.board()).map_err(io)?;
+    save_talks(paths, &mut engine).map_err(io)?;
+    save_board(paths, engine.board()).map_err(io)?;
     paths.save_pulse(&engine.pulse).map_err(io)?;
     done
 }
@@ -313,6 +332,36 @@ mod tests {
         fs::remove_dir(&file).unwrap();
         r.save(&mut e, &mut saved).unwrap();
         assert_eq!(paths.load_board().as_ref(), Some(e.board()));
+        assert!(e.board().prs.iter().all(|p| paths.load_talk(p).is_some()));
         assert!(paths.load_pulse().is_some_and(|p| p.warning.is_none()));
+    }
+
+    /// A conversation that could not be written is not forgotten, and the
+    /// board does not claim to be new without it.
+    #[test]
+    fn a_conversation_that_could_not_be_saved_is_saved_later() {
+        let paths = temp("unsaved-talk");
+        paths.prepare().unwrap();
+        let place = paths.data_dir().join("talks");
+        fs::write(&place, "in the way").unwrap();
+        let (_keep, commands) = mpsc::channel();
+        let mut r = Runner {
+            paths: paths.clone(),
+            cfg: Config::default(),
+            host: "github.com".into(),
+            commands,
+            publish: |_| true,
+        };
+        let mut e = crate::engine::tests::loaded();
+        let mut saved = Saved::default();
+        assert_eq!(e.talks.len(), 2);
+        r.save(&mut e, &mut saved).unwrap();
+        assert_eq!(e.talks.len(), 2);
+        assert!(paths.load_board().is_none() && paths.load_pulse().is_none());
+        fs::remove_file(&place).unwrap();
+        r.save(&mut e, &mut saved).unwrap();
+        assert!(e.talks.is_empty());
+        assert_eq!(paths.load_board().as_ref(), Some(e.board()));
+        assert!(e.board().prs.iter().all(|p| paths.load_talk(p).is_some()));
     }
 }
