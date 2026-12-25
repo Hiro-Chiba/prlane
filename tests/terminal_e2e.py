@@ -217,6 +217,33 @@ def offline_keeps_the_last_board(c):
     s.ended()
 
 
+def only_organizations_and_back(c):
+    c.github.prs["PR_1"]["repository"]["nameWithOwner"] = "you/hobby"
+    s = c.open()
+    s.wait("In review 3")
+    s.wait("all repositories")
+    s.press("a")
+    s.wait("your organizations only")
+    s.wait("In review 2")
+    assert "hobby" not in s.text(), s.text()
+    # The cards go at once, the count with the next answer.
+    end = time.time() + 10
+    while c.status()[1]["counts"]["merged_this_month"] != 12:
+        assert time.time() < end, c.status()
+        time.sleep(0.1)
+    # The words themselves switch as well.
+    s.click("your organizations only")
+    s.wait("all repositories")
+    s.wait("In review 3", 10)
+    s.wait("hobby")
+    c.github.organizations = []
+    assert c.run("config", "--organizations-only", "on").returncode == 0
+    s.wait("You are not in an organization")
+    s.wait("hobby", 10)
+    s.press("q")
+    s.ended()
+
+
 def exclusion_is_saved_and_undone(c):
     s = c.open()
     s.wait("In review 3")
@@ -456,6 +483,7 @@ def demo_needs_no_network(c):
 
 
 CASES = [
+    only_organizations_and_back,
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
     offline_keeps_the_last_board, exclusion_is_saved_and_undone, a_click_opens_the_pull_request,
     the_window_can_change_at_any_time, an_agent_needs_no_other_source, the_details_keep_the_past, settings_reach_an_open_board, notes_reach_the_other_window,

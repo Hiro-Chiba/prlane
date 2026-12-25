@@ -309,10 +309,11 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
         app.cfg.animation,
         flowing,
     );
+    let scope = app.cfg.scope(b.organizations.as_deref());
     let today = b
         .prs
         .iter()
-        .filter(|p| view::merged_today(p, now) && app.cfg.scope().includes(&p.repo))
+        .filter(|p| view::merged_today(p, now) && scope.includes(&p.repo))
         .count();
     let today = (l.today_merged)(today);
 
@@ -345,9 +346,19 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
     } else {
         format!("@{}", b.viewer)
     };
-    let repos = match app.cfg.exclude.len() {
-        0 => l.all_repos.to_owned(),
-        n => (l.excluded_count)(n),
+    let limited = app
+        .cfg
+        .organizations_only
+        .then_some(match &b.organizations {
+            None => l.finding_organizations,
+            Some(o) if o.is_empty() => l.no_organizations,
+            Some(_) => l.organizations_only,
+        });
+    let repos = match (limited, app.cfg.exclude.len()) {
+        (None, 0) => l.all_repos.to_owned(),
+        (None, n) => (l.excluded_count)(n),
+        (Some(s), 0) => s.to_owned(),
+        (Some(s), n) => format!("{s}{SEP}{}", (l.excluded_count)(n)),
     };
 
     if plan.big {
@@ -363,6 +374,9 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
             area.y,
             &[(&who, Style::new()), (" ", muted), (&repos, muted)],
         );
+        let w = (width(&repos) as u16).min(area.width);
+        app.hits
+            .push((Rect::new(r - w, area.y, w, 1), Hit::Repositories));
         p.right(r, area.y + 1, &[(&today, muted)]);
         p.right(r, area.y + 2, &[(&state, t.fg(tone))]);
     } else {
@@ -372,8 +386,11 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
         if width(&state) < room.into() {
             p.right(area.right(), area.y, &[(&state, t.fg(tone))]);
             let left = usize::from(room) - width(&state);
-            if width(&today) + 2 <= left {
-                p.put(x, area.y, &today, left as u16, muted);
+            // Numbers for a part of the repositories say so where there is room.
+            let full = limited.map(|s| format!("{today}{SEP}{s}"));
+            let fits = |s: &&String| width(s) + 2 <= left;
+            if let Some(s) = full.iter().chain([&today]).find(fits) {
+                p.put(x, area.y, s, left as u16, muted);
             }
         } else {
             p.right(area.right(), area.y, &[(g.dot, t.fg(tone))]);
@@ -812,7 +829,7 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
         Mode::Repos { list, at } => {
             let g = if p.ascii { &ASCII } else { &FINE };
             for (i, repo) in list.iter().enumerate() {
-                let out = !app.cfg.scope().includes(repo);
+                let out = app.cfg.excludes(repo);
                 let mark = format!("[{}] ", if out { g.on } else { g.off });
                 let style = if i == *at { t.chosen() } else { plain };
                 lines.push(vec![(mark, t.fg(Tone::Red)), (repo.clone(), style)]);

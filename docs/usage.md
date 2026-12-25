@@ -44,6 +44,8 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 
 **Follow-ups.** When a review or an unresolved thread contains a phrase such as "separate PR", the card says so. This is a plain text search, so it can miss other wordings and can match a sentence that is not a request. Open the details to read it, and press `d` there or on the board when you have dealt with it.
 
+**Organizations.** Press `a` to leave out everything that does not belong to an organization you are a member of on GitHub, and again to bring it back. The corner says which one is on, and the monthly count follows. The choice is saved. Without any organization, everything stays on the board. prlane looks up your organizations only while this is on, once an hour and when you press `r`. A token of your own needs the scope `read:org`, which `gh auth login` includes.
+
 **On hold.** Press `p` to park a pull request, with a reason if you like. The note stays on your machine. The labels `hold`, `on hold`, `do not merge`, `blocked`, and `保留` do the same.
 
 | Key | Action |
@@ -56,6 +58,7 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 | `o` / click on a title | Open in the browser |
 | `p` | Put on hold, or resume |
 | `d` | Mark follow-ups done, or undo |
+| `a` / click on "all repositories" | Show only repositories of your organizations, or all |
 | `x` | Exclude this repository |
 | `u` | Undo the last exclusion |
 | `e` | Choose repositories to exclude |
@@ -151,6 +154,7 @@ For other agents, paste this into your AGENTS.md:
 ```bash
 prlane config --exclude owner/name --exclude owner/other
 prlane config --include owner/name
+prlane config --organizations-only on
 prlane config --animation off
 prlane config --density compact   # auto, compact, or roomy
 prlane config --mouse off

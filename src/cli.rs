@@ -88,6 +88,7 @@ fn command(l: &'static Labels) -> Command {
                 .about(l.cli_config)
                 .arg(repo("exclude", l.cli_config_exclude))
                 .arg(repo("include", l.cli_config_include))
+                .arg(on_off("organizations-only", l.cli_config_organizations))
                 .arg(on_off("animation", l.cli_config_animation))
                 .arg(on_off("mouse", l.cli_config_mouse))
                 .arg(
@@ -206,6 +207,7 @@ fn config(paths: &Paths, mut cfg: Config, a: &ArgMatches) -> Result<(), String> 
         cfg.include(r);
     }
     let on = |name: &str| a.get_one::<String>(name).map(|v| v == "on");
+    cfg.organizations_only = on("organizations-only").unwrap_or(cfg.organizations_only);
     cfg.animation = on("animation").unwrap_or(cfg.animation);
     cfg.mouse = on("mouse").unwrap_or(cfg.mouse);
     if let Some(d) = a.get_one::<String>("density") {

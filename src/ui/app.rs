@@ -54,6 +54,8 @@ pub enum Hit {
     Card(String),
     /// Opens this pull request, or a comment on it.
     Open(String, Option<String>),
+    /// Switches between all repositories and those of organizations.
+    Repositories,
 }
 
 /// Work that reaches outside the screen, done by the event loop.
@@ -75,6 +77,7 @@ pub enum ConfigEdit {
     Exclude(String),
     Include(String),
     Density(Density),
+    OrganizationsOnly(bool),
 }
 
 impl ConfigEdit {
@@ -83,6 +86,7 @@ impl ConfigEdit {
             ConfigEdit::Exclude(repo) => c.exclude(repo),
             ConfigEdit::Include(repo) => c.include(repo),
             ConfigEdit::Density(d) => c.density = *d,
+            ConfigEdit::OrganizationsOnly(on) => c.organizations_only = *on,
         }
     }
 }
@@ -236,7 +240,7 @@ impl App {
     /// Sorts the cards again and keeps the choice on the same card, or on the
     /// one that took its place.
     pub fn arrange(&mut self, now: Ts) {
-        let scope = self.cfg.scope();
+        let scope = self.cfg.scope(self.board.organizations.as_deref());
         self.cols = view::columns(&self.board, &self.local, now);
         for c in 0..4 {
             self.cols[c].retain(|&i| scope.includes(&self.board.prs[i].repo));
@@ -355,10 +359,10 @@ impl App {
                 }
                 KeyCode::Char(' ' | 'x') | KeyCode::Enter => {
                     let repo = list.get(*at)?.clone();
-                    let edit = if self.cfg.scope().includes(&repo) {
-                        ConfigEdit::Exclude(repo)
-                    } else {
+                    let edit = if self.cfg.excludes(&repo) {
                         ConfigEdit::Include(repo)
+                    } else {
+                        ConfigEdit::Exclude(repo)
                     };
                     self.save(edit, now)
                 }
@@ -450,6 +454,7 @@ impl App {
                 self.say(l.density[next as usize].to_owned(), now);
                 return self.save(ConfigEdit::Density(next), now);
             }
+            KeyCode::Char('a') => return self.toggle_organizations(now),
             KeyCode::Char('x') => {
                 let repo = self.current()?.repo.clone();
                 self.say((l.excluded)(&repo), now);
@@ -497,6 +502,22 @@ impl App {
         None
     }
 
+    fn toggle_organizations(&mut self, now: Ts) -> Option<Action> {
+        let l = self.labels;
+        let on = !self.cfg.organizations_only;
+        if on && self.board.organizations.as_ref().is_some_and(Vec::is_empty) {
+            self.say(l.no_organizations.to_owned(), now);
+            return None;
+        }
+        let message = if on {
+            l.organizations_on
+        } else {
+            l.organizations_off
+        };
+        self.say(message.to_owned(), now);
+        self.save(ConfigEdit::OrganizationsOnly(on), now)
+    }
+
     fn toggle_followups(&mut self, id: &str, now: Ts) -> Option<Action> {
         let l = self.labels;
         let pr = self.find(id)?;
@@ -536,6 +557,7 @@ impl App {
                         self.choose(&id);
                         None
                     }
+                    Hit::Repositories => self.toggle_organizations(crate::text::now()),
                     Hit::Open(id, url) => {
                         if self.mode == Mode::Board {
                             self.choose(&id);
@@ -644,6 +666,30 @@ pub mod tests {
         assert_eq!(a.current().unwrap().number, 29);
         press(&mut a, 'l', now);
         assert_eq!(a.col, 3);
+    }
+
+    #[test]
+    fn organizations_only_hides_the_rest_at_once() {
+        let now = crate::text::now();
+        let mut a = app(now);
+        let shown = |a: &App| a.cols.iter().map(Vec::len).sum::<usize>();
+        let before = shown(&a);
+        let mut b = (*a.board).clone();
+        b.prs[0].repo = "me/hobby".into();
+        b.organizations = Some(vec!["Example".into()]);
+        a.set_board(Arc::new(b.clone()), now);
+        assert_eq!(
+            press(&mut a, 'a', now),
+            Some(Action::SaveConfig(ConfigEdit::OrganizationsOnly(true)))
+        );
+        assert_eq!(shown(&a), before - 1);
+        press(&mut a, 'a', now);
+        assert_eq!(shown(&a), before);
+        // Nothing to switch to, so an empty board never comes up.
+        b.organizations = Some(vec![]);
+        a.set_board(Arc::new(b), now);
+        assert_eq!(press(&mut a, 'a', now), None);
+        assert!(!a.cfg.organizations_only && a.message.is_some());
     }
 
     #[test]
