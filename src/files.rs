@@ -146,6 +146,10 @@ impl Paths {
         read(&self.file("local.json")).unwrap_or_default()
     }
 
+    pub fn config_changed_at(&self) -> Option<SystemTime> {
+        modified(&self.config_file())
+    }
+
     pub fn local_changed_at(&self) -> Option<SystemTime> {
         modified(&self.file("local.json"))
     }
@@ -218,10 +222,10 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn temp(name: &str) -> Paths {
+    pub fn temp(name: &str) -> Paths {
         let dir = std::env::temp_dir().join(format!("prlane-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         Paths::under(&dir)
@@ -248,6 +252,53 @@ mod tests {
         assert!(p.load_board().is_none());
         fs::write(p.file("pulse.json"), "{\"version\":999}").unwrap();
         assert!(p.load_pulse().is_none());
+        assert!(p.load_local().holds.is_empty());
+    }
+
+    /// Wherever a file breaks off, it counts as absent, and never as empty.
+    #[test]
+    fn a_file_cut_anywhere_counts_as_absent() {
+        let p = temp("cut");
+        let l = crate::ui_labels::choose(Some("ja"));
+        let (board, pulse) = crate::demo::board(crate::text::now(), l);
+        p.save_board(&board).unwrap();
+        p.save_pulse(&pulse).unwrap();
+        let whole = |f: &str| fs::read(p.file(f)).unwrap();
+        let (b, u) = (whole("board.json"), whole("pulse.json"));
+        for n in 0..u.len() {
+            fs::write(p.file("pulse.json"), &u[..n]).unwrap();
+            assert!(p.load_pulse().is_none(), "{n}");
+        }
+        for n in (0..b.len()).step_by(97).chain([b.len() - 1]) {
+            fs::write(p.file("board.json"), &b[..n]).unwrap();
+            assert!(p.load_board().is_none(), "{n}");
+        }
+        fs::write(p.file("board.json"), &b).unwrap();
+        assert_eq!(p.load_board(), Some(board));
+    }
+
+    /// Several windows write at the same moment.
+    #[test]
+    fn notes_made_at_once_are_all_kept() {
+        let p = temp("at-once");
+        std::thread::scope(|s| {
+            for n in 0..8 {
+                let p = &p;
+                s.spawn(move || {
+                    for m in 0..5 {
+                        let hold = Hold {
+                            reason: String::new(),
+                            at: 100,
+                        };
+                        p.edit_local(100, |l| {
+                            l.holds.insert(format!("{n}-{m}"), hold);
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(p.load_local().holds.len(), 40);
     }
 
     #[cfg(unix)]
@@ -279,7 +330,9 @@ mod tests {
             })
             .unwrap();
         assert_eq!(l.holds.len(), 2);
-        let l = p.edit_local(150 + KEEP_LOCAL_SECS, |_| {}).unwrap();
+        let l = p.edit_local(99 + KEEP_LOCAL_SECS, |_| {}).unwrap();
+        assert_eq!(l.holds.len(), 2);
+        let l = p.edit_local(100 + KEEP_LOCAL_SECS, |_| {}).unwrap();
         assert_eq!(l.holds.keys().collect::<Vec<_>>(), ["b"]);
     }
 }

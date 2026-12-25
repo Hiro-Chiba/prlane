@@ -127,7 +127,7 @@ To tell a coding agent about it, paste this into your CLAUDE.md or AGENTS.md:
 
 ## Settings
 
-`prlane config` shows the settings and where they are saved. A running board picks up changes at once.
+`prlane config` shows the settings and where they are saved. A running board picks up changes at once, except `host`.
 
 ```bash
 prlane config --exclude owner/name --exclude owner/other

@@ -60,12 +60,16 @@ class Screen:
             elif esc == "[2J":
                 cells = {}
             elif char and char >= " ":
+                wide = unicodedata.east_asian_width(char) in "WF"
                 cells[row, col] = char
-                col += 2 if unicodedata.east_asian_width(char) in "WF" else 1
-        lines = {}
+                if wide:
+                    cells.pop((row, col + 1), None)
+                col += 1 + wide
+        lines, ends = {}, {}
         for (r, c), char in sorted(cells.items()):
-            line = lines.get(r, "")
-            lines[r] = line + " " * (c - 1 - len(line)) + char
+            gap = " " * (c - ends.get(r, 1))
+            lines[r] = lines.get(r, "") + gap + char
+            ends[r] = c + 1 + (unicodedata.east_asian_width(char) in "WF")
         return [(r, lines[r]) for r in sorted(lines)]
 
     def text(self):
@@ -251,6 +255,44 @@ def the_window_can_change_at_any_time(c):
     assert s.ended() == 0
 
 
+def settings_reach_an_open_board(c):
+    """A change made in another terminal shows at once and is not lost when
+    the board saves a setting of its own."""
+    s = c.open()
+    s.wait("Needs action")
+    s.wait("In review 3")
+    assert c.run("config", "--lang", "ja").returncode == 0
+    s.wait("レビュー待ち 3", 3)
+    assert c.run("config", "--mouse", "off").returncode == 0
+    s.read(1.5)
+    assert s.raw.rfind(MOUSE_OFF) > s.raw.rfind(MOUSE_ON), "still catching clicks"
+    other = "example/docs"
+    assert c.run("config", "--exclude", other, "--lang", "en").returncode == 0
+    # At once, before the board has seen that change.
+    s.press("lx")
+    s.wait("In review 1", 3)
+    s.read(0.5)
+    saved = json.load(open(os.path.join(c.home, "config", "config.json")))
+    assert other in saved["exclude"] and len(saved["exclude"]) == 2, saved
+    assert saved["lang"] == "en" and saved["mouse"] is False, saved
+    s.press("q")
+    assert s.ended() == 0
+
+
+def notes_reach_the_other_window(c):
+    first, second = c.open(), c.open()
+    for s in (first, second):
+        s.wait("In review 3")
+    first.press("lp")
+    first.wait("Why is it on hold")
+    first.press("release\r")
+    first.wait("on hold: release")
+    second.wait("on hold: release", 3)
+    for s in (first, second):
+        s.press("q")
+        assert s.ended() == 0
+
+
 def a_rainbow_rests_in_the_background(c):
     c.github.month = 500
     s = c.open()
@@ -342,7 +384,8 @@ def demo_needs_no_network(c):
 CASES = [
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
     offline_keeps_the_last_board, exclusion_is_saved_and_undone, a_click_opens_the_pull_request,
-    the_window_can_change_at_any_time, a_rainbow_rests_in_the_background, status_never_asks_github,
+    the_window_can_change_at_any_time, settings_reach_an_open_board, notes_reach_the_other_window,
+    a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, demo_needs_no_network,
 ]

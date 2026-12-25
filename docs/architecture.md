@@ -79,6 +79,8 @@ The fetcher holds a file lock. The system releases it when the process ends in a
 - `pulse.json` is small and replaced after every check. It says how fresh the board is.
 - `local.json` holds what was noted here: holds and finished follow-ups.
 
+Every window also watches `local.json` and the settings, so a change in one shows in the others. A window saves the one setting that was changed, never its whole copy.
+
 Files are written next to the target and renamed, so nobody reads half a file, and only their owner can read them. The board is written before the pulse and read after it, so it is never older than claimed.
 
 ## Screen

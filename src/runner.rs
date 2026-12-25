@@ -4,7 +4,7 @@
 use crate::client::{FetchError, Github, Transport};
 use crate::config::Config;
 use crate::engine::{Engine, Step};
-use crate::files::{Lead, Paths};
+use crate::files::{Lead, Local, Paths};
 use crate::model::{Board, FILE_VERSION, Pulse};
 use crate::text::{self, Ts};
 use std::io;
@@ -23,6 +23,10 @@ pub enum Cmd {
 pub enum Update {
     Board(Arc<Board>),
     Pulse(Pulse),
+    /// Settings changed on disk.
+    Config(Box<Config>),
+    /// Notes made in another window.
+    Local(Local),
 }
 
 /// Reaction time to other processes. Each tick only looks at file times.
@@ -38,6 +42,21 @@ pub struct Runner<F> {
     pub publish: F,
 }
 
+/// What this process has seen of the files that people change.
+#[derive(Default)]
+struct Seen {
+    config: Option<SystemTime>,
+    local: Option<SystemTime>,
+}
+
+/// What is on disk.
+#[derive(Default)]
+struct Saved {
+    pulse: Pulse,
+    /// The last attempt failed, so the board is older than ours.
+    board_failed: bool,
+}
+
 enum Heard {
     Nothing,
     Refresh,
@@ -51,10 +70,11 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
         if let Some(b) = self.paths.load_board().filter(|b| b.host == self.host) {
             (self.publish)(Update::Board(Arc::new(b)));
         }
+        let mut seen = Seen::default();
         loop {
             let go_on = match self.paths.try_lead()? {
-                Some(lead) => self.lead(&lead)?,
-                None => self.follow()?,
+                Some(lead) => self.lead(&lead, &mut seen)?,
+                None => self.follow(&mut seen)?,
             };
             if !go_on {
                 return Ok(());
@@ -71,13 +91,31 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
         }
     }
 
-    fn reload(&mut self) {
-        if let Ok(c) = Config::load(&self.paths.config_file()) {
-            self.cfg = c;
+    /// Passes on settings and notes that changed on disk, whoever changed
+    /// them. Returns whether the settings did.
+    fn look(&mut self, seen: &mut Seen) -> bool {
+        let at = self.paths.local_changed_at();
+        if at != seen.local {
+            seen.local = at;
+            (self.publish)(Update::Local(self.paths.load_local()));
+        }
+        let at = self.paths.config_changed_at();
+        if at == seen.config {
+            return false;
+        }
+        seen.config = at;
+        // Half-edited settings are left alone until they can be read.
+        match Config::load(&self.paths.config_file()) {
+            Ok(c) if c != self.cfg => {
+                self.cfg = c;
+                (self.publish)(Update::Config(Box::new(self.cfg.clone())));
+                true
+            }
+            _ => false,
         }
     }
 
-    fn lead(&mut self, _lead: &Lead) -> io::Result<bool> {
+    fn lead(&mut self, _lead: &Lead, seen: &mut Seen) -> io::Result<bool> {
         let previous = self.paths.load_board().zip(self.paths.load_pulse());
         let mut poked = self.paths.poked_at();
         let net = loop {
@@ -91,17 +129,16 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
                     }
                     match self.listen(Duration::from_secs(AUTH_RETRY_SECS as u64)) {
                         Heard::Gone => return Ok(false),
-                        Heard::Reload => self.reload(),
-                        _ => {}
-                    }
+                        _ => self.look(seen),
+                    };
                 }
             }
         };
         let mut engine = Engine::new(net, &self.host, &self.cfg, previous);
-        let mut last_pulse = Pulse::default();
+        let mut saved = Saved::default();
         loop {
             let step = engine.step(text::now());
-            self.save(&mut engine, &mut last_pulse)?;
+            self.save(&mut engine, &mut saved)?;
             let wait = match step {
                 Step::Worked => Duration::ZERO,
                 Step::Idle(at) => until(at).min(TICK),
@@ -109,42 +146,41 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
             match self.listen(wait) {
                 Heard::Gone => return Ok(false),
                 Heard::Refresh => engine.refresh(),
-                Heard::Reload => {
-                    self.reload();
-                    engine.reconfigure(&self.cfg);
-                }
-                Heard::Nothing => {}
+                Heard::Reload | Heard::Nothing => {}
+            }
+            if self.look(seen) {
+                engine.reconfigure(&self.cfg);
             }
             let now = self.paths.poked_at();
             if now != poked {
                 poked = now;
-                let before = self.cfg.clone();
-                self.reload();
-                if self.cfg != before {
-                    engine.reconfigure(&self.cfg);
-                }
                 engine.refresh();
             }
         }
     }
 
-    fn save<T: Transport>(&mut self, engine: &mut Engine<T>, last: &mut Pulse) -> io::Result<()> {
+    fn save<T: Transport>(&mut self, engine: &mut Engine<T>, last: &mut Saved) -> io::Result<()> {
         // The full disk or read-only home of a moment should not stop the
         // screen, so failing to save only shows as a warning.
         let mut trouble = None;
-        if engine.take_dirty() {
-            trouble = self.paths.save_board(engine.board()).err();
+        let dirty = engine.take_dirty();
+        if dirty {
             (self.publish)(Update::Board(Arc::new(engine.board().clone())));
         }
+        if dirty || last.board_failed {
+            trouble = self.paths.save_board(engine.board()).err();
+            last.board_failed = trouble.is_some();
+        }
         let mut pulse = engine.pulse.clone();
-        if trouble.is_none() && pulse != *last {
+        // Never a fresh pulse beside an old board.
+        if trouble.is_none() && pulse != last.pulse {
             trouble = self.paths.save_pulse(&pulse).err();
         }
         if let Some(e) = trouble {
             pulse.warning = Some(format!("{}: {e}", self.paths.data_dir().display()));
         }
-        if pulse != *last {
-            last.clone_from(&pulse);
+        if pulse != last.pulse {
+            last.pulse.clone_from(&pulse);
             (self.publish)(Update::Pulse(pulse));
         }
         Ok(())
@@ -161,7 +197,7 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
         }
     }
 
-    fn follow(&mut self) -> io::Result<bool> {
+    fn follow(&mut self, seen: &mut Seen) -> io::Result<bool> {
         let mut seen_board: Option<SystemTime> = None;
         let mut seen_pulse: Option<SystemTime> = None;
         loop {
@@ -187,12 +223,10 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
             match self.listen(TICK) {
                 Heard::Gone => return Ok(false),
                 Heard::Refresh => self.paths.poke()?,
-                Heard::Reload => {
-                    self.reload();
-                    self.paths.poke()?;
-                }
-                Heard::Nothing => {}
+                // The one that fetches looks at the settings as well.
+                Heard::Reload | Heard::Nothing => {}
             }
+            self.look(seen);
             if !self.paths.someone_leads() {
                 return Ok(true);
             }
@@ -245,4 +279,40 @@ pub fn refresh_once(paths: &Paths, cfg: &Config, host: &str) -> Result<(), Strin
     paths.save_board(engine.board()).map_err(io)?;
     paths.save_pulse(&engine.pulse).map_err(io)?;
     done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::tests::temp;
+    use std::fs;
+    use std::sync::mpsc;
+
+    /// Others would read an old board that claims to be fresh.
+    #[test]
+    fn a_board_that_could_not_be_saved_is_saved_later() {
+        let paths = temp("unsaved");
+        paths.prepare().unwrap();
+        let file = paths.data_dir().join("board.json");
+        fs::create_dir(&file).unwrap();
+        let (_keep, commands) = mpsc::channel();
+        let mut r = Runner {
+            paths: paths.clone(),
+            cfg: Config::default(),
+            host: "github.com".into(),
+            commands,
+            publish: |_| true,
+        };
+        let mut e = crate::engine::tests::loaded();
+        let mut saved = Saved::default();
+        r.save(&mut e, &mut saved).unwrap();
+        assert!(
+            paths.load_pulse().is_none(),
+            "a fresh pulse with an old board"
+        );
+        fs::remove_dir(&file).unwrap();
+        r.save(&mut e, &mut saved).unwrap();
+        assert_eq!(paths.load_board().as_ref(), Some(e.board()));
+        assert!(paths.load_pulse().is_some_and(|p| p.warning.is_none()));
+    }
 }

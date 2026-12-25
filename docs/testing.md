@@ -15,7 +15,7 @@ No test talks to GitHub or touches personal settings.
 - **Rules.** `src/classify.rs` tries all 245,760 combinations of facts and checks what must always hold: every open or merged pull request has exactly one lane, "Ready to merge" is never said too early, and in review there is always someone or something to wait for.
 - **Fetching.** `src/engine.rs` runs against a simulated GitHub and covers paging, failures, rate limits, expired logins, and the points used in an hour.
 - **Screen.** Drawing is checked at many sizes, in every language, with and without ASCII.
-- **Terminal.** `tests/terminal_e2e.py` runs the real binary in a PTY against `tests/fake_github.py`. It covers live updates, two windows sharing one fetcher, a killed fetcher, a broken connection, exclusions, `status`, `watch`, hostile titles, missing logins, clicks, windows that change their size, a rainbow that rests in the background, and the restored terminal. It uses only the Python standard library and needs Unix.
+- **Terminal.** `tests/terminal_e2e.py` runs the real binary in a PTY against `tests/fake_github.py`. It covers live updates, two windows sharing one fetcher, a killed fetcher, a broken connection, exclusions, settings and notes that reach an open window, `status`, `watch`, hostile titles, missing logins, clicks, windows that change their size, a rainbow that rests in the background, and the restored terminal. It uses only the Python standard library and needs Unix.
 
 ## Queries
 

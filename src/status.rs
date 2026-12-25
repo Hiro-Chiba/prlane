@@ -540,6 +540,26 @@ mod tests {
     }
 
     #[test]
+    fn data_turns_old_one_second_after_the_limit() {
+        let now = text::now();
+        let l = crate::ui_labels::choose(Some("ja"));
+        let (b, p) = demo::board(now, l);
+        let code = |max_age, age| {
+            let a = Ask {
+                json: true,
+                max_age,
+                ..Ask::default()
+            };
+            render(&b, &p, &Local::default(), true, &a, l, p.fetched_at + age).code
+        };
+        let limit = p.late_after(MIN_STALE_SECS);
+        for (max_age, limit) in [(None, limit), (Some(0), 0), (Some(60), 60)] {
+            assert_eq!(code(max_age, limit), 0, "{max_age:?}");
+            assert_eq!(code(max_age, limit + 1), EXIT_STALE, "{max_age:?}");
+        }
+    }
+
+    #[test]
     fn same_number_in_two_repositories_asks_back() {
         let now = text::now();
         let (mut b, p) = demo::board(now, crate::ui_labels::choose(Some("ja")));

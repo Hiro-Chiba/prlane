@@ -381,7 +381,9 @@ pub mod tests {
         assert_eq!(s.board.prs.len(), 2);
         s.refile(at + 3 * 86_400);
         assert_eq!(s.board.prs.len(), 1);
-        s.refile(at + 15 * 86_400);
+        s.refile(at + 14 * 86_400);
+        assert_eq!(s.board.prs.len(), 1);
+        s.refile(at + 14 * 86_400 + 1);
         assert!(s.board.prs.is_empty());
     }
 

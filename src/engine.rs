@@ -513,7 +513,7 @@ impl<T: Transport> Engine<T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::classify::Column;
     use crate::client::AuthError;
@@ -680,6 +680,13 @@ mod tests {
         f
     }
 
+    /// An engine after its first round, for tests elsewhere.
+    pub fn loaded() -> Engine<impl Transport> {
+        let mut e = engine(Box::leak(Box::new(fake(2))));
+        settle(&mut e, T0);
+        e
+    }
+
     fn engine(f: &mut Fake) -> Engine<&mut Fake> {
         Engine::new(f, "github.com", &Config::default(), None)
     }
@@ -790,6 +797,31 @@ mod tests {
             .collect();
         assert_eq!(probes.iter().sum::<usize>(), 120);
         assert!(probes.iter().all(|n| *n <= 100));
+    }
+
+    /// Around the sizes of a page and of a query.
+    #[test]
+    fn none_one_and_full_pages() {
+        for (n, pages) in [
+            (0, 0),
+            (1, 0),
+            (49, 0),
+            (50, 0),
+            (51, 1),
+            (100, 1),
+            (101, 2),
+        ] {
+            let mut f = fake(n);
+            let mut e = engine(&mut f);
+            settle(&mut e, T0);
+            assert_eq!(e.board().prs.len(), n as usize);
+            assert!(e.board().prs.iter().all(|p| p.column.is_some()), "{n}");
+            assert_eq!(e.board().loading, 0, "{n}");
+            settle(&mut e, T0 + 5);
+            assert_eq!(e.board().prs.len(), n as usize);
+            assert_eq!(f.count("Page"), pages, "{n}");
+            assert_eq!(f.count("Probe"), n.div_ceil(100) as usize, "{n}");
+        }
     }
 
     #[test]
