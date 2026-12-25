@@ -461,7 +461,7 @@ mod tests {
 
     fn ask(f: impl FnOnce(&mut Ask)) -> (Answer, Value) {
         let now = text::now();
-        let (b, p) = demo::board(now);
+        let (b, p) = demo::board(now, crate::ui_labels::choose(Some("ja")));
         let mut a = Ask {
             json: true,
             ..Ask::default()
@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn old_data_is_shown_but_flagged() {
         let now = text::now();
-        let (b, p) = demo::board(now);
+        let (b, p) = demo::board(now, crate::ui_labels::choose(Some("ja")));
         let l = crate::ui_labels::choose(Some("ja"));
         let a = Ask {
             json: true,
@@ -542,7 +542,7 @@ mod tests {
     #[test]
     fn same_number_in_two_repositories_asks_back() {
         let now = text::now();
-        let (mut b, p) = demo::board(now);
+        let (mut b, p) = demo::board(now, crate::ui_labels::choose(Some("ja")));
         let mut twin = b.prs[0].clone();
         twin.id = "x".into();
         twin.repo = "example/other".into();

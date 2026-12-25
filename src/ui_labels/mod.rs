@@ -82,6 +82,9 @@ pub struct Labels {
     /// cells in Japanese and 9 in English. A test checks it.
     pub short: Short,
 
+    /// Titles and comments of the made-up pull requests in `prlane demo`.
+    pub sample: Sample,
+
     // Keys, shown as (key, what it does)
     pub footer: &'static [(&'static str, &'static str)],
     pub footer_quit: (&'static str, &'static str),
@@ -208,6 +211,21 @@ pub struct Short {
     pub no_review_needed: &'static str,
     pub no_review_no_ci: &'static str,
     pub followups: fn(usize) -> String,
+}
+
+pub struct Sample {
+    pub search: &'static str,
+    pub csv: &'static str,
+    pub guide: &'static str,
+    pub steps: &'static str,
+    pub retry: &'static str,
+    pub invite: &'static str,
+    pub colors: &'static str,
+    pub load: &'static str,
+    pub terms: &'static str,
+    pub empty_query: &'static str,
+    pub reuse: &'static str,
+    pub later: &'static str,
 }
 
 impl std::fmt::Debug for Labels {

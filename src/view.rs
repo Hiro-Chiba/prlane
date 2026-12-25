@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn longest_wait_comes_first_and_drafts_last() {
         let now = crate::text::now();
-        let (board, _) = demo::board(now);
+        let (board, _) = demo::board(now, crate::ui_labels::choose(Some("ja")));
         let cols = columns(&board, &Local::default(), now);
         let mine: Vec<_> = cols[0].iter().map(|&i| &board.prs[i]).collect();
         assert!(mine.len() >= 3);
@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn parked_cards_sink_and_finished_followups_leave() {
         let now = crate::text::now();
-        let (board, _) = demo::board(now);
+        let (board, _) = demo::board(now, crate::ui_labels::choose(Some("ja")));
         let mut local = Local::default();
         let cols = columns(&board, &local, now);
         let first = &board.prs[cols[2][0]];

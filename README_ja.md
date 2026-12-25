@@ -9,7 +9,7 @@
 
 **あなたのPRを、いるべきレーンへ。**
 
-![カードが「要対応」から「レビュー待ち」へ移るprlane](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
+![英語表示のprlane。カードが「Needs action」から「In review」へ移る](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
 
 自分のGitHub PRの状況を確認できる、ターミナルのカンバンです。5秒ごとに確かめ、変化があるとカードが次のレーンへなめらかに移ります。
 

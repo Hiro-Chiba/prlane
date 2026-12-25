@@ -5,6 +5,7 @@ use crate::config::Scope;
 use crate::model::{Board, Check, Detail, FILE_VERSION, Followup, Note, Pr, Pulse, Who};
 use crate::store::Store;
 use crate::text::{HOUR, Ts, day_start};
+use crate::ui_labels::{Labels, Sample};
 
 fn who(name: &str, at: Ts) -> Who {
     Who {
@@ -75,10 +76,10 @@ fn earlier_today(now: Ts, ago: i64) -> Ts {
     (now - ago).max(day_start(now))
 }
 
-fn prs(now: Ts) -> Vec<Pr> {
+fn prs(now: Ts, t: &Sample) -> Vec<Pr> {
     let mut v = Vec::new();
 
-    let mut p = pr("web-app", 142, "検索の絞り込み", "search-filter", now);
+    let mut p = pr("web-app", 142, t.search, "search-filter", now);
     p.decision = Decision::ChangesRequested;
     edit(&mut p, |d| {
         d.reviewed = true;
@@ -92,14 +93,11 @@ fn prs(now: Ts) -> Vec<Pr> {
             url: "https://github.com/example/web-app/pull/142#discussion_r1".into(),
             excerpt: excerpt.into(),
         };
-        d.threads = vec![
-            note(24, 5, "空文字のときも絞り込みが効いてしまいそうです"),
-            note(58, 4, "ここは既存の関数を使えそうです"),
-        ];
+        d.threads = vec![note(24, 5, t.empty_query), note(58, 4, t.reuse)];
     });
     v.push(p);
 
-    let mut p = pr("api-server", 87, "CSVの出力", "csv-export", now);
+    let mut p = pr("api-server", 87, t.csv, "csv-export", now);
     p.ci = Ci::Failed;
     p.failed_checks = vec![Check {
         name: "unit-test".into(),
@@ -109,40 +107,40 @@ fn prs(now: Ts) -> Vec<Pr> {
     edit(&mut p, |d| d.pending = vec![who("ken", now - 3 * HOUR)]);
     v.push(p);
 
-    let mut p = pr("docs", 33, "はじめ方の書き直し", "getting-started", now);
+    let mut p = pr("docs", 33, t.guide, "getting-started", now);
     p.draft = true;
     p.created_at = now - 30 * HOUR;
     v.push(p);
 
-    let mut p = pr("docs", 31, "手順の更新", "update-steps", now);
+    let mut p = pr("docs", 31, t.steps, "update-steps", now);
     edit(&mut p, |d| d.pending = vec![who("mika", now - 26 * HOUR)]);
     v.push(p);
 
-    let mut p = pr("api-server", 90, "通知の再送", "retry-notify", now);
+    let mut p = pr("api-server", 90, t.retry, "retry-notify", now);
     edit(&mut p, |d| d.pending = vec![who("ken", now - 4 * HOUR)]);
     v.push(p);
 
-    let mut p = pr("web-app", 139, "招待フォーム", "invite-form", now);
+    let mut p = pr("web-app", 139, t.invite, "invite-form", now);
     approve(&mut p, "ken", now - 3 * HOUR);
     v.push(p);
 
-    let mut p = pr("cli-tool", 14, "色の設定", "color-setting", now);
+    let mut p = pr("cli-tool", 14, t.colors, "color-setting", now);
     approve(&mut p, "mika", now - HOUR);
     v.push(p);
 
-    let mut p = pr("cli-tool", 12, "設定の読込", "load-config", now);
+    let mut p = pr("cli-tool", 12, t.load, "load-config", now);
     approve(&mut p, "ken", now - 6 * HOUR);
     merge(&mut p, earlier_today(now, 2 * HOUR));
     edit(&mut p, |d| {
         d.followups = vec![Followup {
             author: "ken".into(),
             url: "https://github.com/example/cli-tool/pull/12#pullrequestreview-1".into(),
-            excerpt: "LGTMです。エラー文の見直しは別PRで大丈夫です".into(),
+            excerpt: t.later.into(),
         }]
     });
     v.push(p);
 
-    let mut p = pr("docs", 29, "用語の統一", "glossary", now);
+    let mut p = pr("docs", 29, t.terms, "glossary", now);
     approve(&mut p, "mika", now - 7 * HOUR);
     merge(&mut p, earlier_today(now, 3 * HOUR));
     v.push(p);
@@ -175,9 +173,9 @@ fn file(prs: Vec<Pr>, month_merged: u32, now: Ts, previous: Option<Board>) -> Bo
     store.board
 }
 
-pub fn board(now: Ts) -> (Board, Pulse) {
+pub fn board(now: Ts, l: &Labels) -> (Board, Pulse) {
     (
-        file(prs(now), 48, now, None),
+        file(prs(now, &l.sample), 48, now, None),
         Pulse {
             version: FILE_VERSION,
             fetched_at: now,
@@ -201,8 +199,8 @@ pub fn month(n: usize, merged: Option<u32>) -> u32 {
 
 /// The board after `n` updates: a review is answered, one gets approved, one
 /// is merged. Then it starts over.
-pub fn scene(n: usize, now: Ts, previous: Board) -> Board {
-    let mut v = prs(now);
+pub fn scene(n: usize, now: Ts, previous: Board, l: &Labels) -> Board {
+    let mut v = prs(now, &l.sample);
     let n = n % SCENES;
     let mut get = |repo: &str, number: u32, f: &dyn Fn(&mut Pr)| {
         let id = format!("demo-{repo}-{number}");

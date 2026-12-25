@@ -120,10 +120,11 @@ pub fn demo(cfg: Config, merged: Option<u32>) -> Result<(), String> {
         exclude: Vec::new(),
         ..cfg
     };
+    let l = cfg.labels();
     let (tx, rx) = mpsc::channel();
     let news = tx.clone();
     std::thread::spawn(move || {
-        let (mut board, mut pulse) = demo::board(text::now());
+        let (mut board, mut pulse) = demo::board(text::now(), l);
         board.month_merged = demo::month(0, merged);
         for n in 1.. {
             let send = |u| news.send(Signal::News(u)).is_ok();
@@ -137,7 +138,7 @@ pub fn demo(cfg: Config, merged: Option<u32>) -> Result<(), String> {
                 3
             }));
             let now = text::now();
-            board = demo::scene(n, now, board);
+            board = demo::scene(n, now, board, l);
             board.month_merged = demo::month(n, merged);
             pulse.fetched_at = now;
         }

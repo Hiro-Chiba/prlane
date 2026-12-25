@@ -1,4 +1,4 @@
-use super::{Labels, Short};
+use super::{Labels, Sample, Short};
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -92,6 +92,21 @@ pub const LABELS: Labels = Labels {
         no_review_needed: "CI passed",
         no_review_no_ci: "no CI",
         followups: |n| format!("{n} to do"),
+    },
+
+    sample: Sample {
+        search: "Search filters",
+        csv: "Export to CSV",
+        guide: "New quick start",
+        steps: "Setup steps",
+        retry: "Retry notices",
+        invite: "Invite form",
+        colors: "Color settings",
+        load: "Load settings",
+        terms: "Shared glossary",
+        empty_query: "This also seems to filter when the text is empty",
+        reuse: "An existing function could do this",
+        later: "LGTM. The error messages can go in a separate PR",
     },
 
     footer: &[

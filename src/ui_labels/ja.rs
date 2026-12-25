@@ -1,4 +1,4 @@
-use super::{Labels, Short};
+use super::{Labels, Sample, Short};
 
 pub const LABELS: Labels = Labels {
     columns: ["要対応", "レビュー待ち", "マージ可能", "本日マージ済み"],
@@ -93,6 +93,21 @@ pub const LABELS: Labels = Labels {
         no_review_needed: "CI成功",
         no_review_no_ci: "CIなし",
         followups: |n| format!("後続{n}件"),
+    },
+
+    sample: Sample {
+        search: "検索の絞り込み",
+        csv: "CSVの出力",
+        guide: "はじめ方の書き直し",
+        steps: "手順の更新",
+        retry: "通知の再送",
+        invite: "招待フォーム",
+        colors: "色の設定",
+        load: "設定の読込",
+        terms: "用語の統一",
+        empty_query: "空文字のときも絞り込みが効いてしまいそうです",
+        reuse: "ここは既存の関数を使えそうです",
+        later: "LGTMです。エラー文の見直しは別PRで大丈夫です",
     },
 
     footer: &[

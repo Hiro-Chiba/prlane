@@ -1244,7 +1244,15 @@ mod tests {
         }
         let id = a.chosen[0].clone().unwrap();
         let number = format!("#{} ", a.find(&id).unwrap().number);
-        a.set_board(Arc::new(demo::scene(1, now, (*a.board).clone())), now);
+        a.set_board(
+            Arc::new(demo::scene(
+                1,
+                now,
+                (*a.board).clone(),
+                crate::ui_labels::choose(Some("ja")),
+            )),
+            now,
+        );
         for (n, (w, h)) in sizes.iter().cycle().take(18).enumerate() {
             let s = shot(&mut a, *w, *h, now, 100 * n as u64).join("\n");
             assert_eq!(a.chosen[0].as_ref(), Some(&id));
@@ -1271,7 +1279,15 @@ mod tests {
             term.backend().buffer()[(tab.x, tab.y)].style()
         };
         let before = looks(&mut a, now);
-        a.set_board(Arc::new(demo::scene(1, now, (*a.board).clone())), now);
+        a.set_board(
+            Arc::new(demo::scene(
+                1,
+                now,
+                (*a.board).clone(),
+                crate::ui_labels::choose(Some("ja")),
+            )),
+            now,
+        );
         assert_ne!(looks(&mut a, now), before);
         assert_eq!(looks(&mut a, now + LIT_SECS + 1), before);
     }
@@ -1281,7 +1297,15 @@ mod tests {
         let now = text::now();
         let mut a = app(now);
         shot(&mut a, 120, 30, now, 0);
-        a.set_board(Arc::new(demo::scene(1, now, (*a.board).clone())), now);
+        a.set_board(
+            Arc::new(demo::scene(
+                1,
+                now,
+                (*a.board).clone(),
+                crate::ui_labels::choose(Some("ja")),
+            )),
+            now,
+        );
         let find = |s: &[String]| {
             s.iter()
                 .enumerate()
@@ -1300,7 +1324,15 @@ mod tests {
         let mut a = app(now);
         a.cfg.animation = false;
         shot(&mut a, 120, 30, now, 0);
-        a.set_board(Arc::new(demo::scene(1, now, (*a.board).clone())), now);
+        a.set_board(
+            Arc::new(demo::scene(
+                1,
+                now,
+                (*a.board).clone(),
+                crate::ui_labels::choose(Some("ja")),
+            )),
+            now,
+        );
         assert_eq!(find(&shot(&mut a, 120, 30, now, 1_000)).unwrap(), end);
     }
 
@@ -1312,7 +1344,15 @@ mod tests {
         let mut a = app(now);
         let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
         term.draw(|f| draw(f, &mut a, now, 0)).unwrap();
-        a.set_board(Arc::new(demo::scene(1, now, (*a.board).clone())), now);
+        a.set_board(
+            Arc::new(demo::scene(
+                1,
+                now,
+                (*a.board).clone(),
+                crate::ui_labels::choose(Some("ja")),
+            )),
+            now,
+        );
         for ms in (0..LENGTH_MS).step_by(8) {
             let done = term.draw(|f| draw(f, &mut a, now, ms)).unwrap();
             let b = done.buffer;
@@ -1490,7 +1530,15 @@ mod tests {
             assert!(s.contains(want), "{want}\n{s}");
         }
         // It stays on this pull request even when the card moves on.
-        a.set_board(Arc::new(demo::scene(1, now, (*a.board).clone())), now);
+        a.set_board(
+            Arc::new(demo::scene(
+                1,
+                now,
+                (*a.board).clone(),
+                crate::ui_labels::choose(Some("ja")),
+            )),
+            now,
+        );
         let s = shot(&mut a, 100, 30, now, 0).join("\n");
         assert!(s.contains("example/web-app #142"), "{s}");
     }

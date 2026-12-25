@@ -515,7 +515,7 @@ pub mod tests {
             ascii: false,
         };
         let mut a = App::new(cfg, theme, Local::default());
-        let (b, p) = demo::board(now);
+        let (b, p) = demo::board(now, crate::ui_labels::choose(Some("ja")));
         a.pulse = p;
         a.set_board(Arc::new(b), now);
         a.slide = false;
@@ -593,7 +593,12 @@ pub mod tests {
         let mut a = app(now);
         press(&mut a, 'j', now);
         let id = a.current().unwrap().id.clone();
-        let next = demo::scene(1, now, (*a.board).clone());
+        let next = demo::scene(
+            1,
+            now,
+            (*a.board).clone(),
+            crate::ui_labels::choose(Some("ja")),
+        );
         a.set_board(Arc::new(next), now);
         assert_eq!(a.current().unwrap().id, id);
         assert!(a.slide);
