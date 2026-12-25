@@ -171,7 +171,9 @@ fn screen(
 }
 
 /// Clicks and the wheel, without the flood of events for every movement.
+#[cfg(not(windows))]
 const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
+#[cfg(not(windows))]
 const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1000l";
 
 fn enter(mouse: bool) -> io::Result<DefaultTerminal> {
