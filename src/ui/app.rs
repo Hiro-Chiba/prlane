@@ -1,6 +1,6 @@
 //! What the screen knows and how keys change it. No drawing, no terminal.
 
-use crate::config::Config;
+use crate::config::{Config, Density};
 use crate::files::{Done, Hold, Local};
 use crate::model::{Board, Pr, Pulse};
 use crate::text::Ts;
@@ -62,9 +62,28 @@ pub enum Action {
     Suspend,
     Open(String),
     Refresh,
-    /// Save the settings and tell the fetching process.
-    SaveConfig,
+    /// Change this in the saved settings and tell the fetching process.
+    SaveConfig(ConfigEdit),
     EditLocal(LocalEdit),
+}
+
+/// One change to the settings. The file may hold changes made elsewhere, so
+/// it is never replaced as a whole.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConfigEdit {
+    Exclude(String),
+    Include(String),
+    Density(Density),
+}
+
+impl ConfigEdit {
+    pub fn apply(&self, c: &mut Config) {
+        match self {
+            ConfigEdit::Exclude(repo) => c.exclude(repo),
+            ConfigEdit::Include(repo) => c.include(repo),
+            ConfigEdit::Density(d) => c.density = *d,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +178,34 @@ impl App {
         {
             self.mode = Mode::Board;
         }
+    }
+
+    /// Takes over settings that were changed elsewhere, or saved here.
+    pub fn set_config(&mut self, cfg: Config, now: Ts) {
+        if cfg == self.cfg {
+            return;
+        }
+        self.labels = cfg.labels();
+        self.theme.ascii = cfg.ascii;
+        self.cfg = cfg;
+        self.arrange(now);
+        self.slide = self.cfg.animation;
+    }
+
+    /// Takes over notes made in another window.
+    pub fn set_local(&mut self, local: Local, now: Ts) {
+        if local != self.local {
+            self.local = local;
+            self.arrange(now);
+            self.slide = self.cfg.animation;
+        }
+    }
+
+    fn save(&mut self, edit: ConfigEdit, now: Ts) -> Option<Action> {
+        edit.apply(&mut self.cfg);
+        self.arrange(now);
+        self.slide = self.cfg.animation;
+        Some(Action::SaveConfig(edit))
     }
 
     /// Sorts the cards again and keeps the choice on the same card, or on the
@@ -283,13 +330,12 @@ impl App {
                 }
                 KeyCode::Char(' ' | 'x') | KeyCode::Enter => {
                     let repo = list.get(*at)?.clone();
-                    if self.cfg.scope().includes(&repo) {
-                        self.cfg.exclude(&repo);
+                    let edit = if self.cfg.scope().includes(&repo) {
+                        ConfigEdit::Exclude(repo)
                     } else {
-                        self.cfg.include(&repo);
-                    }
-                    self.arrange(now);
-                    Some(Action::SaveConfig)
+                        ConfigEdit::Include(repo)
+                    };
+                    self.save(edit, now)
                 }
                 KeyCode::Esc | KeyCode::Char('q' | 'e') => {
                     self.mode = Mode::Board;
@@ -344,27 +390,20 @@ impl App {
                 return Some(Action::Refresh);
             }
             KeyCode::Char('c') => {
-                self.cfg.density = self.cfg.density.next();
-                self.say(l.density[self.cfg.density as usize].to_owned(), now);
-                self.slide = self.cfg.animation;
-                return Some(Action::SaveConfig);
+                let next = self.cfg.density.next();
+                self.say(l.density[next as usize].to_owned(), now);
+                return self.save(ConfigEdit::Density(next), now);
             }
             KeyCode::Char('x') => {
                 let repo = self.current()?.repo.clone();
-                self.cfg.exclude(&repo);
                 self.say((l.excluded)(&repo), now);
-                self.last_excluded = Some(repo);
-                self.arrange(now);
-                self.slide = self.cfg.animation;
-                return Some(Action::SaveConfig);
+                self.last_excluded = Some(repo.clone());
+                return self.save(ConfigEdit::Exclude(repo), now);
             }
             KeyCode::Char('u') => {
                 let repo = self.last_excluded.take()?;
-                self.cfg.include(&repo);
                 self.say((l.included)(&repo), now);
-                self.arrange(now);
-                self.slide = self.cfg.animation;
-                return Some(Action::SaveConfig);
+                return self.save(ConfigEdit::Include(repo), now);
             }
             KeyCode::Char('e') => {
                 let mut list: Vec<String> = self
@@ -549,11 +588,21 @@ pub mod tests {
         let mut a = app(now);
         let shown = |a: &App| a.cols.iter().map(Vec::len).sum::<usize>();
         let before = shown(&a);
-        assert_eq!(press(&mut a, 'x', now), Some(Action::SaveConfig));
+        assert_eq!(
+            press(&mut a, 'x', now),
+            Some(Action::SaveConfig(ConfigEdit::Exclude(
+                "example/web-app".into()
+            )))
+        );
         assert_eq!(a.cfg.exclude, ["example/web-app"]);
         assert_eq!(shown(&a), before - 2);
         assert!(a.message.as_ref().unwrap().0.contains('u'));
-        assert_eq!(press(&mut a, 'u', now), Some(Action::SaveConfig));
+        assert_eq!(
+            press(&mut a, 'u', now),
+            Some(Action::SaveConfig(ConfigEdit::Include(
+                "example/web-app".into()
+            )))
+        );
         assert!(a.cfg.exclude.is_empty());
         assert_eq!(shown(&a), before);
         // The list brings back what was excluded long ago.

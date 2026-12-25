@@ -142,6 +142,16 @@ mod tests {
         assert_eq!(*d.last().unwrap(), 300);
     }
 
+    /// The part for other tools is touched only at the slowest pace, and once
+    /// the quota is back nothing is slow any more.
+    #[test]
+    fn the_reserve_starts_at_a_tenth() {
+        assert_eq!(pace(500, 3_600).stretch(0), MAX_STRETCH);
+        assert!(pace(501, 3).stretch(0) < 2.0);
+        assert_eq!(pace(0, 900).watch_delay(899), 300);
+        assert_eq!(pace(0, 900).watch_delay(900), 5);
+    }
+
     /// Whatever is left at the start, the part for other tools stays untouched.
     #[test]
     fn never_eats_the_reserve() {
@@ -190,6 +200,7 @@ mod tests {
     fn empty_quota_waits_for_the_reset() {
         assert_eq!(pace(0, 900).blocked_until(0), Some(901));
         assert_eq!(pace(1, 900).blocked_until(0), None);
-        assert_eq!(pace(0, 900).blocked_until(901), None);
+        assert_eq!(pace(0, 900).blocked_until(899), Some(901));
+        assert_eq!(pace(0, 900).blocked_until(900), None);
     }
 }
