@@ -16,6 +16,7 @@ Notable changes to prlane are recorded here.
 - The details begin with the state and the reviews, and end with the address.
 - Excerpts of comments begin and end with a sentence, and words are no longer broken at the end of a line.
 - Excerpts leave out the signature of a coding agent.
+- Cards slide with up to 120 frames a second instead of 60, the big number rolls with 60 instead of 30, and the rainbow flows with 30 instead of 10.
 - The big number stands still while something other than the board is open.
 - The footer of the board says that `j` and `k` choose a card.
 

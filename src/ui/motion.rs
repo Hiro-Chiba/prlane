@@ -6,7 +6,8 @@ use std::collections::HashMap;
 /// Length and curve of the approved design, `cubic-bezier(.3, 0, .1, 1)`.
 pub const LENGTH_MS: u64 = 900;
 const CURVE: (f32, f32, f32, f32) = (0.3, 0.0, 0.1, 1.0);
-pub const FRAME_MS: u64 = 16;
+/// At 16, a card on its way to the next lane skips cells where it is fastest.
+pub const FRAME_MS: u64 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {

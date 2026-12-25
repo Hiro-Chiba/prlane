@@ -21,9 +21,10 @@ const SHIFT_MS: u64 = 360;
 /// The rainbow passes a place once in this time, and is this many cells wide.
 const FLOW_MS: u64 = 6_000;
 const FLOW_CELLS: f32 = 18.0;
-/// A roll has six steps, so it needs few frames, and slow colors fewer.
-const ROLL_FRAME_MS: u64 = 33;
-const FLOW_FRAME_MS: u64 = 100;
+/// A roll has six steps, so more frames would show nothing new. The rainbow
+/// goes on for as long as the board is in use, so it takes fewer.
+const ROLL_FRAME_MS: u64 = 16;
+const FLOW_FRAME_MS: u64 = 33;
 
 /// Dots of a digit, three by five, and one empty row until the next digit.
 const DIGITS: [&[u8; 15]; 10] = [
