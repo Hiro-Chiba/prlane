@@ -90,6 +90,18 @@ mod tests {
     }
 
     #[test]
+    fn today_begins_at_midnight() {
+        let now = crate::text::now();
+        let (board, _) = demo::board(now, crate::ui_labels::choose(Some("ja")));
+        let mut pr = board.prs[0].clone();
+        pr.state = PrState::Merged;
+        for (at, want) in [(day_start(now) - 1, false), (day_start(now), true)] {
+            pr.merged_at = Some(at);
+            assert_eq!(merged_today(&pr, now), want, "{at}");
+        }
+    }
+
+    #[test]
     fn parked_cards_sink_and_finished_followups_leave() {
         let now = crate::text::now();
         let (board, _) = demo::board(now, crate::ui_labels::choose(Some("ja")));

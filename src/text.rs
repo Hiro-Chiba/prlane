@@ -224,16 +224,101 @@ mod tests {
         let s = format!("{}ここは別PRで{}", "あ".repeat(100), "い".repeat(100));
         assert!(excerpt(&s, Some(103), 30).contains("別PR"));
         assert_eq!(excerpt("短い", None, 30), "短い");
+        // As long as allowed, and one more.
+        let s = "あ".repeat(31);
+        assert_eq!(excerpt(&s[3..], None, 30), &s[3..]);
+        assert_eq!(excerpt(&s, None, 30), format!("{}…", &s[3..]));
+        assert_eq!(excerpt(&s, Some(30), 30), format!("…{}", &s[3..]));
     }
 
     #[test]
     fn spans() {
         let l = crate::ui_labels::choose(Some("ja"));
         assert_eq!(span(-5, l), "今");
-        assert_eq!(span(61, l), "1分");
-        assert_eq!(span(7_300, l), "2時間");
-        assert_eq!(span(86_400 * 3, l), "3日");
-        assert_eq!(short_span(12, l), "12秒");
+        for (secs, want) in [
+            (0, "今"),
+            (59, "今"),
+            (60, "1分"),
+            (119, "1分"),
+            (120, "2分"),
+            (3_599, "59分"),
+            (3_600, "1時間"),
+            (86_399, "23時間"),
+            (86_400, "1日"),
+            (172_799, "1日"),
+            (172_800, "2日"),
+        ] {
+            assert_eq!(span(secs, l), want, "{secs}");
+        }
+        assert_eq!(short_span(0, l), "0秒");
+        assert_eq!(short_span(59, l), "59秒");
+        assert_eq!(short_span(60, l), "1分");
+    }
+
+    /// Runs the rest of the test `name` again in a process of that time zone,
+    /// because it is read once per process. Tells whether this is that process.
+    fn in_zone(zone: &str, name: &str) -> bool {
+        const ASKED: &str = "PRLANE_TEST_ZONE";
+        if std::env::var_os(ASKED).is_some() {
+            return true;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("text::tests::{name}")])
+            .env(ASKED, "1")
+            .env("TZ", zone)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("1 passed"), "{said}");
+        false
+    }
+
+    fn at(s: &str) -> Ts {
+        parse_ts(s).unwrap()
+    }
+
+    #[test]
+    fn day_and_month_turn_at_midnight_in_japan() {
+        if !in_zone("Asia/Tokyo", "day_and_month_turn_at_midnight_in_japan") {
+            return;
+        }
+        let turn = at("2026-12-31T15:00:00Z");
+        assert_eq!(month_start(turn - 1), at("2026-11-30T15:00:00Z"));
+        assert_eq!(day_start(turn - 1), at("2026-12-30T15:00:00Z"));
+        assert_eq!((month_start(turn), day_start(turn)), (turn, turn));
+        assert_eq!(iso(turn), "2027-01-01T00:00:00+09:00");
+    }
+
+    /// Days of 23 and 25 hours.
+    #[test]
+    fn days_with_a_change_of_the_clock() {
+        if !in_zone("America/New_York", "days_with_a_change_of_the_clock") {
+            return;
+        }
+        for (start, hours) in [("2026-03-08T05:00:00Z", 23), ("2026-11-01T04:00:00Z", 25)] {
+            let (start, end) = (at(start), at(start) + hours * HOUR);
+            assert_eq!(day_start(start - 1), start - DAY);
+            assert_eq!(day_start(start), start);
+            assert_eq!(day_start(end - 1), start);
+            assert_eq!(day_start(end), end);
+        }
+        // The month that starts before the change ends after it.
+        let november = at("2026-11-01T04:00:00Z");
+        assert_eq!(month_start(at("2026-12-01T05:00:00Z") - 1), november);
+        assert_eq!(iso(november), "2026-11-01T00:00:00-04:00");
+    }
+
+    /// Where the clock skips midnight, the day starts at one.
+    #[test]
+    fn a_day_without_a_midnight() {
+        if !in_zone("America/Santiago", "a_day_without_a_midnight") {
+            return;
+        }
+        let start = at("2026-09-06T04:00:00Z");
+        assert_eq!(iso(start), "2026-09-06T01:00:00-03:00");
+        assert_eq!(day_start(start), start);
+        assert_eq!(day_start(start + HOUR), start);
+        assert_eq!(day_start(start - 1), at("2026-09-05T04:00:00Z"));
     }
 
     #[test]

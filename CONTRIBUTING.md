@@ -28,6 +28,8 @@ python3 tests/terminal_e2e.py --binary target/debug/prlane
 
 [Testing](docs/testing.md) says what they cover, and how to check the queries and measure memory.
 
+Test a limit from both sides: the last value before it and the first one after it, and for a list none, one, as many as fit, and one more. To see that a test works, shift the limit by one and watch it fail. A bug fix comes with a test that fails without it.
+
 Use made-up repositories, names, and pull requests in tests and screenshots.
 
 ## Commits and pull requests
