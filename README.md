@@ -9,7 +9,7 @@
 
 **Your pull requests, each in its lane.**
 
-![prlane: a card slides from "Needs action" to "In review"](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
+![prlane: reading comments, cards that slide to their next lane, hiding a repository, and settling a follow-up](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
 
 A terminal kanban board for your own GitHub pull requests. It checks every five seconds, and cards slide to their new lane when something changes.
 
@@ -49,6 +49,10 @@ prlane status --json   # Read the saved board from a script
 | `x` / `u` | Exclude the repository, or undo |
 | `?` | All keys |
 | `q` | Quit |
+
+It also fits a narrow pane beside your editor, one lane at a time. The number of merges changes color as it grows, up to a rainbow at 500.
+
+<img src="https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/narrow.gif" width="420" alt="prlane in a narrow pane, going through the lanes until the 500th merge of the month">
 
 prlane only reads from GitHub. It never merges, comments, or changes a pull request.
 
