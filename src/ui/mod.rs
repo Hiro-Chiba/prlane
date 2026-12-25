@@ -303,7 +303,11 @@ fn events(
 
 fn until(at: text::Ts) -> Duration {
     let now = jiff::Timestamp::now().as_millisecond();
-    Duration::from_millis((at * 1_000 - now).clamp(10, 60_000) as u64)
+    Duration::from_millis(
+        at.saturating_mul(1_000)
+            .saturating_sub(now)
+            .clamp(10, 60_000) as u64,
+    )
 }
 
 /// Returns `false` to leave.

@@ -138,6 +138,7 @@ pub struct SearchPage {
 
 #[derive(Debug, Deserialize)]
 pub struct Viewer {
+    #[serde(deserialize_with = "de_clean")]
     pub login: String,
 }
 
@@ -175,6 +176,7 @@ pub struct NodesData<T> {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Repository {
+    #[serde(deserialize_with = "de_clean")]
     pub name_with_owner: String,
 }
 
@@ -257,6 +259,7 @@ pub struct Light {
     pub mergeable: RawMergeable,
     pub merge_state_status: MergeStateStatus,
     pub review_decision: Option<RawDecision>,
+    #[serde(deserialize_with = "de_clean")]
     pub head_ref_oid: String,
     #[serde(deserialize_with = "de_clean")]
     pub head_ref_name: String,

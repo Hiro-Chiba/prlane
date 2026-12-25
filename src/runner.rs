@@ -237,7 +237,7 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
 
 fn until(at: Ts) -> Duration {
     let now = jiff::Timestamp::now().as_millisecond();
-    Duration::from_millis((at * 1_000 - now).max(10) as u64)
+    Duration::from_millis(at.saturating_mul(1_000).saturating_sub(now).max(10) as u64)
 }
 
 /// Goes before the board, so that the board never tells of a conversation that

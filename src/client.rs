@@ -1,7 +1,7 @@
 //! Talks to GitHub. Borrows the login of `gh` and keeps the token in memory only.
 
 use crate::config::GITHUB;
-use crate::text::{Ts, clean, excerpt};
+use crate::text::{self, HOUR, Ts, clean, excerpt};
 use crate::ui_labels::Labels;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -11,6 +11,8 @@ use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BODY: u64 = 16 * 1024 * 1024;
+/// GitHub starts a new quota every hour. Nobody can tell us to wait for longer.
+const MAX_WAIT: i64 = 2 * HOUR;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FetchError {
@@ -141,12 +143,19 @@ pub fn api_url(host: &str) -> String {
     }
 }
 
+/// Not only the beginning, because `127.0.0.1:x@example.com` leads elsewhere.
+fn is_local(url: &str) -> bool {
+    url.strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(port, _)| port.parse::<u16>().is_ok())
+}
+
 impl Github {
     pub fn connect(host: &str) -> Result<Github, FetchError> {
         let fake = std::env::var("PRLANE_FAKE_API").ok();
         let (url, token) = match &fake {
             // For tests. Only this machine is allowed, and the real token is never used.
-            Some(u) if u.starts_with("http://127.0.0.1:") => (u.clone(), Token("fake".into())),
+            Some(u) if is_local(u) => (u.clone(), Token("fake".into())),
             Some(_) => {
                 return Err(FetchError::Auth(AuthError::BadFakeUrl));
             }
@@ -223,9 +232,13 @@ impl Transport for Github {
                 .map(str::to_owned)
         };
         let limits = Limits {
-            retry_after: head("retry-after").and_then(|v| v.parse().ok()),
+            retry_after: head("retry-after")
+                .and_then(|v| v.parse::<u32>().ok())
+                .map(|s| s.min(MAX_WAIT as u32)),
             remaining: head("x-ratelimit-remaining").and_then(|v| v.parse().ok()),
-            reset: head("x-ratelimit-reset").and_then(|v| v.parse().ok()),
+            reset: head("x-ratelimit-reset")
+                .and_then(|v| v.parse::<Ts>().ok())
+                .map(|at| at.min(text::now() + MAX_WAIT)),
         };
         let warning = head("x-github-sso")
             .filter(|v| v.starts_with("partial-results"))
@@ -386,6 +399,21 @@ mod tests {
                 wait: None
             }
         );
+    }
+
+    #[test]
+    fn a_fake_address_stays_on_this_machine() {
+        assert!(is_local("http://127.0.0.1:9/") && is_local("http://127.0.0.1:65535/graphql"));
+        for u in [
+            "http://127.0.0.1:x@example.com/",
+            "http://127.0.0.1:80@example.com/",
+            "http://127.0.0.1:80",
+            "http://127.0.0.1:/",
+            "http://example.com/",
+            "https://127.0.0.1:80/",
+        ] {
+            assert!(!is_local(u), "{u}");
+        }
     }
 
     #[test]

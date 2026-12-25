@@ -7,7 +7,7 @@
 
 use crate::classify::{Ci, PrState};
 use crate::client::{FetchError, Reply, Transport};
-use crate::config::{Config, Rules, Scope};
+use crate::config::{Config, Rules, Scope, valid_repo};
 use crate::digest;
 use crate::model::{Board, FILE_VERSION, Pulse};
 use crate::pace::{Pace, Quota};
@@ -29,6 +29,8 @@ const BROKEN_SECS: i64 = 300;
 /// GitHub limits how much a search can exclude. The rest is dropped here.
 const MAX_EXCLUDES_IN_QUERY: usize = 5;
 const MIN_PAGE: usize = 10;
+/// A search gives at most 1,000 results, and there are two of them.
+const MAX_PAGES: usize = 2 * 1_000 / MIN_PAGE;
 
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -82,6 +84,7 @@ pub struct Engine<T> {
     /// Second looks allowed after the current list.
     reviews_left: u32,
     page: usize,
+    pages_left: usize,
     batch: usize,
     probe: usize,
     seen_at: Ts,
@@ -123,6 +126,7 @@ impl<T: Transport> Engine<T> {
             wide: Vec::new(),
             reviews_left: 0,
             page: LIST_PAGE,
+            pages_left: 0,
             batch: DETAIL_MAX,
             probe: PROBE_MAX,
             seen_at: 0,
@@ -372,6 +376,7 @@ impl<T: Transport> Engine<T> {
         self.store.set_viewer(&d.viewer.login);
         self.store.board.month_merged = d.month.issue_count;
         self.store.board.month_start = month;
+        self.pages_left = MAX_PAGES;
         self.take_page(d.open, &open, false);
         self.take_page(d.merged, &merged, true);
         self.page = (self.page + 5).min(LIST_PAGE);
@@ -382,11 +387,14 @@ impl<T: Transport> Engine<T> {
 
     fn take_page(&mut self, page: SearchPage, q: &str, merged: bool) {
         for l in page.nodes.into_iter().flatten() {
-            if self.scope.includes(&l.repository.name_with_owner) {
+            let repo = &l.repository.name_with_owner;
+            if valid_repo(repo) && self.scope.includes(repo) {
                 self.store.apply_light(l);
             }
         }
-        if let (true, Some(after)) = (page.page_info.has_next_page, page.page_info.end_cursor) {
+        let more = page.page_info.has_next_page && self.pages_left > 0;
+        if let (true, Some(after)) = (more, page.page_info.end_cursor) {
+            self.pages_left -= 1;
             self.more.push(More {
                 q: q.to_owned(),
                 after,
@@ -533,6 +541,8 @@ pub mod tests {
     /// Answers like GitHub would, from a small table of pull requests.
     #[derive(Default)]
     struct Fake {
+        /// Always tells of one more page.
+        endless: bool,
         prs: BTreeMap<u32, (Value, Value)>,
         fail: VecDeque<FetchError>,
         /// Ids whose details always time out.
@@ -593,7 +603,7 @@ pub mod tests {
                 .collect();
             let nodes: Vec<&Value> = all.iter().skip(skip).take(first).copied().collect();
             let end = skip + nodes.len();
-            json!({"pageInfo": {"hasNextPage": end < all.len(), "endCursor": end.to_string()}, "nodes": nodes})
+            json!({"pageInfo": {"hasNextPage": self.endless || end < all.len(), "endCursor": end.to_string()}, "nodes": nodes})
         }
         fn count(&self, name: &str) -> usize {
             self.log.iter().filter(|(q, _)| q == name).count()
@@ -679,6 +689,7 @@ pub mod tests {
 
     fn fake(n: u32) -> Fake {
         let mut f = Fake {
+            endless: false,
             remaining: 5_000,
             clock: T0,
             ..Fake::default()
@@ -804,6 +815,27 @@ pub mod tests {
             .collect();
         assert_eq!(probes.iter().sum::<usize>(), 120);
         assert!(probes.iter().all(|n| *n <= 100));
+    }
+
+    #[test]
+    fn a_list_without_an_end_is_left() {
+        let mut f = fake(3);
+        f.endless = true;
+        let mut e = engine(&mut f);
+        for _ in 0..3 * MAX_PAGES {
+            let _ = e.step(T0);
+        }
+        assert_eq!(f.count("Page"), MAX_PAGES);
+    }
+
+    #[test]
+    fn names_that_github_does_not_allow_stay_out() {
+        let mut f = fake(3);
+        f.light(1)["repository"]["nameWithOwner"] = json!("a/web\u{1b}]0;x\u{7}");
+        f.light(2)["repository"]["nameWithOwner"] = json!("../../x");
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        assert_eq!(e.board().prs.len(), 1);
     }
 
     /// Around the sizes of a page and of a query.
