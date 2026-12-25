@@ -45,7 +45,7 @@ Dependabot proposes crate, GitHub Actions, and toolchain updates each month, at 
 - `prlane doctor` on a real account shows costs close to the table in [Architecture](architecture.md#fetching).
 - `cargo package --list` shows nothing unexpected.
 
-Update the version in `Cargo.toml` and `Cargo.lock`, then add the release notes and date to `CHANGELOG.md`. Merge that into `main` through a pull request, wait for CI, and push an annotated tag on the merged commit.
+Update the version in `Cargo.toml` and `Cargo.lock`, then give `CHANGELOG.md` a section with the version and date. It becomes the release notes. Begin with a short paragraph that says what the release brings and what to mind when upgrading, then use `Security`, `Added`, `Changed`, `Fixed`, and `Removed`, and update the links at the end. Merge that into `main` through a pull request, wait for CI, and push an annotated tag on the merged commit.
 
 ```bash
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
