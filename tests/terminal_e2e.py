@@ -158,6 +158,28 @@ def board_updates_and_closes_cleanly(c):
     assert s.ended() == 0 and LEAVE in s.raw
 
 
+def a_long_list_comes_in_without_moving(c):
+    """The details come ten at a time. Each part only takes its place."""
+    for n in range(4, 37):
+        c.github.add(n)
+    c.github.delay = 0.3
+    for again in (False, True):
+        s = c.open()
+        s.wait("In review 36" if not again else "Needs action 12")
+        s.wait("just updated")
+        s.read(0.5)
+        # The one that waited longest came last, and is in view.
+        if not again:
+            assert "#36 " in next(line for _, line in s.lines() if "#" in line), s.text()
+        assert "\u2191" not in s.text(), s.text()
+        frames = s.raw.count(b"\x1b[?2026l")
+        assert frames < 30, f"{frames} frames"
+        s.press("q")
+        assert s.ended() == 0
+        for n in range(1, 13):
+            c.github.comment(n)
+
+
 def signals_restore_the_terminal(c):
     for sig in (signal.SIGTERM, signal.SIGHUP):
         s = c.open()
@@ -462,6 +484,7 @@ CASES = [
     a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, demo_needs_no_network, it_can_be_put_aside_and_brought_back,
+    a_long_list_comes_in_without_moving,
 ]
 
 

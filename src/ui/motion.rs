@@ -20,10 +20,14 @@ struct Track {
     from: (f32, f32),
     to: Spot,
     start: u64,
+    /// New on the screen, and its place may still be taken.
+    waits: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Motion {
+    /// Width and height of a card.
+    pub size: (u16, u16),
     tracks: HashMap<String, Track>,
 }
 
@@ -62,29 +66,61 @@ impl Track {
     fn moving(&self, now: u64) -> bool {
         now < self.start + LENGTH_MS && self.from != (self.to.x as f32, self.to.y as f32)
     }
+
+    /// Whether the rest of the way of a card of this size leads over `place`.
+    fn crosses(&self, place: Spot, (w, h): (u16, u16), now: u64) -> bool {
+        let (x, y) = self.at(now);
+        let near = |a: f32, b: i32, at: i32, size: u16| {
+            let (a, size) = (a.round() as i32, i32::from(size));
+            a.min(b) < at + size && at < a.max(b) + size
+        };
+        near(x, self.to.x, place.x, w) && near(y, self.to.y, place.y, h)
+    }
 }
 
 impl Motion {
     /// Tells where every visible card belongs now. With `slide`, a card that
     /// was somewhere else sets off from the place it is drawn at, even when it
-    /// is still on its way. Without, everything snaps.
+    /// is still on its way, and a new one waits until its place is free.
+    /// Without, everything snaps.
     pub fn aim(&mut self, targets: &[(&str, Spot)], now: u64, slide: bool) {
         let mut next = HashMap::with_capacity(targets.len());
         for &(id, to) in targets {
-            let here = |from| Track {
+            let here = |from, waits| Track {
                 from,
                 to,
                 start: now,
+                waits,
             };
             let home = (to.x as f32, to.y as f32);
             let track = match self.tracks.get(id) {
                 Some(t) if t.to == to => *t,
-                Some(t) if slide => here(t.at(now)),
-                _ => here(home),
+                Some(t) if slide && !t.waits => here(t.at(now), false),
+                // One that nobody has seen yet has no place to set off from.
+                t => here(home, t.is_none_or(|t| t.waits)),
             };
             next.insert(id.to_owned(), track);
         }
         self.tracks = next;
+        self.let_in(now);
+    }
+
+    /// Shows new cards where no other one is on its way any more.
+    fn let_in(&mut self, now: u64) {
+        let size = self.size;
+        let ways: Vec<Track> = self
+            .tracks
+            .values()
+            .filter(|t| t.moving(now))
+            .copied()
+            .collect();
+        for t in self.tracks.values_mut().filter(|t| t.waits) {
+            t.waits = ways.iter().any(|w| w.crosses(t.to, size, now));
+        }
+    }
+
+    pub fn waits(&self, id: &str) -> bool {
+        self.tracks.get(id).is_some_and(|t| t.waits)
     }
 
     /// Where to draw a card, and whether it is still on its way.
@@ -107,6 +143,7 @@ impl Motion {
     pub fn settle(&mut self) {
         for t in self.tracks.values_mut() {
             t.from = (t.to.x as f32, t.to.y as f32);
+            t.waits = false;
         }
     }
 }
@@ -161,6 +198,75 @@ mod tests {
         assert_eq!(m.spot("a", 400), want);
         m.aim(&[("a", A)], 400, false);
         assert_eq!(m.spot("a", 400), Some((A, false)));
+    }
+
+    /// Another one leaves the place, passes it, or stops right below.
+    #[test]
+    fn a_new_card_waits_for_those_on_their_way() {
+        let at = |y| Spot { x: 0, y };
+        for (from, to) in [(0, 40), (-8, 40), (0, 3)] {
+            let mut m = Motion {
+                size: (10, 3),
+                ..Motion::default()
+            };
+            m.aim(&[("old", at(from))], 0, true);
+            // Its place reaches from row 0 to row 2.
+            m.aim(&[("old", at(to)), ("new", at(0))], 0, true);
+            assert!(m.waits("new"), "{from} to {to}");
+            for now in 0..=LENGTH_MS {
+                m.aim(&[("old", at(to)), ("new", at(0))], now, false);
+                let old = m.spot("old", now).unwrap().0.y;
+                assert_eq!(m.waits("new"), old < 3, "{old} at {now}");
+            }
+            assert!(!m.is_moving(LENGTH_MS));
+        }
+        // Beside it, or with nothing on the way, it is there at once.
+        let mut m = Motion {
+            size: (10, 3),
+            ..Motion::default()
+        };
+        m.aim(&[("old", at(3))], 0, true);
+        m.aim(&[("old", at(6)), ("new", at(0))], 0, true);
+        assert!(!m.waits("new"));
+        m.aim(&[("old", at(6)), ("next", at(40))], LENGTH_MS, true);
+        assert!(!m.waits("next"));
+    }
+
+    /// Scrolling and catching up do not stop those that stay on their way.
+    #[test]
+    fn without_a_slide_only_new_cards_wait() {
+        let mut m = Motion {
+            size: (10, 3),
+            ..Motion::default()
+        };
+        let far = Spot { x: 0, y: 30 };
+        m.aim(&[("old", A), ("known", far)], 0, true);
+        m.aim(&[("old", B), ("known", far)], 0, true);
+        m.aim(&[("old", B), ("known", A), ("new", A)], 100, false);
+        assert!(m.is_moving(100) && m.waits("new"));
+        assert!(!m.waits("known"), "one in view would vanish");
+        assert_eq!(m.spot("known", 100), Some((A, false)));
+    }
+
+    /// Nobody has seen it yet, so it does not come from anywhere.
+    #[test]
+    fn a_waiting_card_that_is_sent_elsewhere_does_not_slide() {
+        let mut m = Motion {
+            size: (10, 3),
+            ..Motion::default()
+        };
+        let far = Spot { x: 0, y: 30 };
+        m.aim(&[("old", A)], 0, true);
+        m.aim(&[("old", B), ("new", A)], 0, true);
+        assert!(m.waits("new"));
+        m.aim(&[("old", B), ("new", far)], 100, true);
+        assert_eq!(m.spot("new", 100), Some((far, false)));
+        assert!(!m.waits("new"));
+        // A window of another size ends all waiting.
+        m.aim(&[("old", A), ("new", far), ("third", B)], LENGTH_MS, true);
+        assert!(m.waits("third"));
+        m.settle();
+        assert!(!m.waits("third"));
     }
 
     #[test]

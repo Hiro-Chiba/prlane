@@ -92,6 +92,8 @@ The loop sleeps until a key, news, or the next thing that changes by itself, suc
 
 `ui/motion.rs` remembers where each card is drawn. When the data changes, a card sets off from there and arrives after 0.9 seconds on the curve `cubic-bezier(.3, 0, .1, 1)`. If the target changes on the way, it turns without a jump. Positions are whole cells, so a card moves in small steps, not in pixels. With a frame every 8 milliseconds, a card on its way to the next lane passes every cell instead of skipping some. Scrolling, choosing, and resizing never animate.
 
+A slide shows that something changed. Details arrive ten at a time, so while the board catches up, slides would only show the order of the answers. Each part is then put in its place at once, and lanes in which nobody chose a card show their top. The board catches up until the first full round since the window opened, whenever its news is late, such as after a sleep, and while more is missing than one answer brings. A card that comes in later has no place to set off from. It appears as soon as no other card is on its way across its place. Only a card on its way to another lane passes over others.
+
 ### The big number
 
 `ui/number.rs` holds the count of the month. A digit that changes rolls for 1.4 seconds in half-row steps, and each one to the left starts 0.18 seconds later. Room for one more digit is made before it comes, and closed after the old one has gone, as at the turn of a month. News during a roll waits for its end. The first number after the start does not roll.
