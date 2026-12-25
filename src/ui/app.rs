@@ -1,0 +1,494 @@
+//! What the screen knows and how keys change it. No drawing, no terminal.
+
+use crate::config::Config;
+use crate::files::{Done, Hold, Local};
+use crate::model::{Board, Pr, Pulse};
+use crate::text::Ts;
+use crate::ui::motion::Motion;
+use crate::ui::theme::Theme;
+use crate::ui_labels::Labels;
+use crate::view::{self, Columns};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::sync::Arc;
+
+/// How long a card that changed columns stays lit.
+pub const LIT_SECS: i64 = 8;
+const MESSAGE_SECS: i64 = 8;
+const MAX_HOLD_CHARS: usize = 60;
+
+#[derive(Debug, PartialEq)]
+pub enum Mode {
+    Board,
+    /// One pull request, however it moves meanwhile, and the lines scrolled
+    /// past.
+    Detail {
+        id: String,
+        top: usize,
+    },
+    Help,
+    Repos {
+        list: Vec<String>,
+        at: usize,
+    },
+    /// Typing a reason for this pull request.
+    Hold {
+        id: String,
+        text: String,
+    },
+}
+
+/// Work that reaches outside the screen, done by the event loop.
+#[derive(Debug, PartialEq)]
+pub enum Action {
+    Quit,
+    Suspend,
+    Open(String),
+    Refresh,
+    /// Save the settings and tell the fetching process.
+    SaveConfig,
+    EditLocal(LocalEdit),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LocalEdit {
+    Hold(String, Option<Hold>),
+    Done(String, Option<Done>),
+}
+
+impl LocalEdit {
+    pub fn apply(self, l: &mut Local) {
+        match self {
+            LocalEdit::Hold(id, Some(h)) => {
+                l.holds.insert(id, h);
+            }
+            LocalEdit::Hold(id, None) => {
+                l.holds.remove(&id);
+            }
+            LocalEdit::Done(id, Some(d)) => {
+                l.done.insert(id, d);
+            }
+            LocalEdit::Done(id, None) => {
+                l.done.remove(&id);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct App {
+    pub board: Arc<Board>,
+    pub pulse: Pulse,
+    pub local: Local,
+    pub cfg: Config,
+    pub labels: &'static Labels,
+    pub theme: Theme,
+    pub cols: Columns,
+    pub col: usize,
+    /// The chosen card of each column, and where it was, in case it leaves.
+    pub chosen: [Option<String>; 4],
+    row: [usize; 4],
+    pub scroll: [usize; 4],
+    pub mode: Mode,
+    pub message: Option<(String, Ts)>,
+    pub motion: Motion,
+    /// The next layout may slide cards, because the data changed.
+    pub slide: bool,
+    last_excluded: Option<String>,
+}
+
+impl App {
+    pub fn new(cfg: Config, theme: Theme, local: Local) -> App {
+        App {
+            board: Arc::default(),
+            pulse: Pulse::default(),
+            local,
+            labels: cfg.labels(),
+            cfg,
+            theme,
+            cols: Columns::default(),
+            col: 0,
+            chosen: Default::default(),
+            row: [0; 4],
+            scroll: [0; 4],
+            mode: Mode::Board,
+            message: None,
+            motion: Motion::default(),
+            slide: false,
+            last_excluded: None,
+        }
+    }
+
+    pub fn set_board(&mut self, b: Arc<Board>, now: Ts) {
+        self.board = b;
+        self.arrange(now);
+        self.slide = self.cfg.animation;
+        if let Mode::Detail { id, .. } = &self.mode
+            && self.find(id).is_none()
+        {
+            self.mode = Mode::Board;
+        }
+    }
+
+    /// Sorts the cards again and keeps the choice on the same card, or on the
+    /// one that took its place.
+    pub fn arrange(&mut self, now: Ts) {
+        let scope = self.cfg.scope();
+        self.cols = view::columns(&self.board, &self.local, now);
+        for c in 0..4 {
+            self.cols[c].retain(|&i| scope.includes(&self.board.prs[i].repo));
+            let ids: Vec<&str> = self.cols[c]
+                .iter()
+                .map(|&i| self.board.prs[i].id.as_str())
+                .collect();
+            let row = self.chosen[c]
+                .as_ref()
+                .and_then(|id| ids.iter().position(|i| i == id))
+                .unwrap_or_else(|| self.row[c].min(ids.len().saturating_sub(1)));
+            self.row[c] = row;
+            self.chosen[c] = ids.get(row).map(|s| (*s).to_owned());
+        }
+    }
+
+    pub fn row(&self, col: usize) -> usize {
+        self.row[col]
+    }
+
+    pub fn current(&self) -> Option<&Pr> {
+        let i = *self.cols[self.col].get(self.row[self.col])?;
+        self.board.prs.get(i)
+    }
+
+    pub fn find(&self, id: &str) -> Option<&Pr> {
+        self.board.prs.iter().find(|p| p.id == id)
+    }
+
+    pub fn say(&mut self, text: String, now: Ts) {
+        self.message = Some((text, now + MESSAGE_SECS));
+    }
+
+    /// When the screen has to change by itself, without news or keys.
+    pub fn next_change(&self, now: Ts) -> Ts {
+        let mut at = now - now.rem_euclid(60) + 60;
+        if let Some((_, end)) = &self.message {
+            at = at.min(*end);
+        }
+        for p in &self.board.prs {
+            if p.moved_at + LIT_SECS > now {
+                at = at.min(p.moved_at + LIT_SECS);
+            }
+        }
+        // Ages and countdowns in the corner move faster when news is late.
+        if self.pulse.error.is_some() || !self.is_fresh(now) {
+            at = at.min(now + 1);
+        }
+        at.max(now + 1)
+    }
+
+    pub fn is_fresh(&self, now: Ts) -> bool {
+        self.pulse.fetched_at > 0
+            && now - self.pulse.fetched_at <= (i64::from(self.pulse.interval) * 3).max(15)
+    }
+
+    pub fn tick(&mut self, now: Ts) {
+        if self.message.as_ref().is_some_and(|(_, end)| *end <= now) {
+            self.message = None;
+        }
+    }
+
+    pub fn key(&mut self, k: KeyEvent, now: Ts) -> Option<Action> {
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return match k.code {
+                KeyCode::Char('c') => Some(Action::Quit),
+                KeyCode::Char('z') => Some(Action::Suspend),
+                _ => None,
+            };
+        }
+        match &mut self.mode {
+            Mode::Hold { id, text } => match k.code {
+                KeyCode::Esc => {
+                    self.mode = Mode::Board;
+                    None
+                }
+                KeyCode::Enter => {
+                    let edit = LocalEdit::Hold(
+                        std::mem::take(id),
+                        Some(Hold {
+                            reason: crate::text::clean(text),
+                            at: now,
+                        }),
+                    );
+                    self.mode = Mode::Board;
+                    Some(Action::EditLocal(edit))
+                }
+                KeyCode::Backspace => {
+                    text.pop();
+                    None
+                }
+                KeyCode::Char(c) if text.chars().count() < MAX_HOLD_CHARS => {
+                    text.push(c);
+                    None
+                }
+                _ => None,
+            },
+            Mode::Help => {
+                self.mode = Mode::Board;
+                None
+            }
+            Mode::Repos { list, at } => match k.code {
+                KeyCode::Char('j') | KeyCode::Down => {
+                    *at = (*at + 1).min(list.len().saturating_sub(1));
+                    None
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    *at = at.saturating_sub(1);
+                    None
+                }
+                KeyCode::Char(' ' | 'x') | KeyCode::Enter => {
+                    let repo = list.get(*at)?.clone();
+                    if self.cfg.scope().includes(&repo) {
+                        self.cfg.exclude(&repo);
+                    } else {
+                        self.cfg.include(&repo);
+                    }
+                    self.arrange(now);
+                    Some(Action::SaveConfig)
+                }
+                KeyCode::Esc | KeyCode::Char('q' | 'e') => {
+                    self.mode = Mode::Board;
+                    None
+                }
+                _ => None,
+            },
+            Mode::Detail { id, top } => match k.code {
+                KeyCode::Char('j') | KeyCode::Down => {
+                    *top += 1;
+                    None
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    *top = top.saturating_sub(1);
+                    None
+                }
+                KeyCode::Char('o') => {
+                    let pr = self.board.prs.iter().find(|p| p.id == *id);
+                    pr.map(|p| Action::Open(p.url.clone()))
+                }
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
+                    self.mode = Mode::Board;
+                    None
+                }
+                _ => None,
+            },
+            Mode::Board => self.board_key(k.code, now),
+        }
+    }
+
+    fn board_key(&mut self, code: KeyCode, now: Ts) -> Option<Action> {
+        let l = self.labels;
+        match code {
+            KeyCode::Char('q') | KeyCode::Esc => return Some(Action::Quit),
+            KeyCode::Char('h') | KeyCode::Left => self.col = self.col.saturating_sub(1),
+            KeyCode::Char('l') | KeyCode::Right => self.col = (self.col + 1).min(3),
+            KeyCode::Tab => self.col = (self.col + 1) % 4,
+            KeyCode::BackTab => self.col = (self.col + 3) % 4,
+            KeyCode::Char(c @ '1'..='4') => self.col = c as usize - '1' as usize,
+            KeyCode::Char('j') | KeyCode::Down => self.go(self.row[self.col] + 1),
+            KeyCode::Char('k') | KeyCode::Up => self.go(self.row[self.col].saturating_sub(1)),
+            KeyCode::Char('g') | KeyCode::Home => self.go(0),
+            KeyCode::Char('G') | KeyCode::End => self.go(usize::MAX),
+            KeyCode::Enter => {
+                let id = self.current()?.id.clone();
+                self.mode = Mode::Detail { id, top: 0 };
+            }
+            KeyCode::Char('?') => self.mode = Mode::Help,
+            KeyCode::Char('o') => return self.current().map(|p| Action::Open(p.url.clone())),
+            KeyCode::Char('r') => {
+                self.say(l.refreshing.to_owned(), now);
+                return Some(Action::Refresh);
+            }
+            KeyCode::Char('c') => {
+                self.cfg.compact = !self.cfg.compact;
+                return Some(Action::SaveConfig);
+            }
+            KeyCode::Char('x') => {
+                let repo = self.current()?.repo.clone();
+                self.cfg.exclude(&repo);
+                self.say((l.excluded)(&repo), now);
+                self.last_excluded = Some(repo);
+                self.arrange(now);
+                self.slide = self.cfg.animation;
+                return Some(Action::SaveConfig);
+            }
+            KeyCode::Char('u') => {
+                let repo = self.last_excluded.take()?;
+                self.cfg.include(&repo);
+                self.say((l.included)(&repo), now);
+                self.arrange(now);
+                self.slide = self.cfg.animation;
+                return Some(Action::SaveConfig);
+            }
+            KeyCode::Char('e') => {
+                let mut list: Vec<String> = self
+                    .board
+                    .prs
+                    .iter()
+                    .map(|p| p.repo.clone())
+                    .chain(self.cfg.exclude.iter().cloned())
+                    .collect();
+                list.sort_by_key(|r| r.to_lowercase());
+                list.dedup_by_key(|r| r.to_lowercase());
+                self.mode = Mode::Repos { list, at: 0 };
+            }
+            KeyCode::Char('p') => {
+                let pr = self.current()?;
+                let (id, label) = (pr.id.clone(), pr.label());
+                if pr.state != crate::classify::PrState::Open {
+                    return None;
+                }
+                if self.local.holds.contains_key(&id) {
+                    self.say((l.hold_off)(&label), now);
+                    return Some(Action::EditLocal(LocalEdit::Hold(id, None)));
+                }
+                self.mode = Mode::Hold {
+                    id,
+                    text: String::new(),
+                };
+            }
+            KeyCode::Char('d') => {
+                let pr = self.current()?;
+                let count = pr.detail.as_ref().map_or(0, |d| d.followups.len());
+                let (id, label) = (pr.id.clone(), pr.label());
+                if count == 0 {
+                    self.say(l.no_followups.to_owned(), now);
+                } else if view::open_followups(pr, &self.local) > 0 {
+                    self.say((l.followup_done)(&label), now);
+                    let done = Done { count, at: now };
+                    return Some(Action::EditLocal(LocalEdit::Done(id, Some(done))));
+                } else {
+                    self.say((l.followup_undone)(&label), now);
+                    return Some(Action::EditLocal(LocalEdit::Done(id, None)));
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn go(&mut self, row: usize) {
+        let c = self.col;
+        let row = row.min(self.cols[c].len().saturating_sub(1));
+        self.row[c] = row;
+        self.chosen[c] = self.cols[c].get(row).map(|&i| self.board.prs[i].id.clone());
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::demo;
+    use crate::ui::theme::Depth;
+
+    pub fn app(now: Ts) -> App {
+        let cfg = Config {
+            lang: Some("ja".into()),
+            ..Config::default()
+        };
+        let theme = Theme {
+            depth: Depth::True,
+            ascii: false,
+        };
+        let mut a = App::new(cfg, theme, Local::default());
+        let (b, p) = demo::board(now);
+        a.pulse = p;
+        a.set_board(Arc::new(b), now);
+        a.slide = false;
+        a
+    }
+
+    fn press(a: &mut App, c: char, now: Ts) -> Option<Action> {
+        a.key(KeyEvent::from(KeyCode::Char(c)), now)
+    }
+
+    #[test]
+    fn moves_between_cards_and_columns() {
+        let mut a = app(1);
+        let now = crate::text::now();
+        a = app(now.max(a.pulse.fetched_at));
+        assert_eq!(a.current().unwrap().number, 142);
+        press(&mut a, 'j', now);
+        assert_eq!(a.current().unwrap().number, 87);
+        press(&mut a, 'l', now);
+        assert_eq!(a.current().unwrap().number, 31);
+        press(&mut a, '4', now);
+        press(&mut a, 'G', now);
+        assert_eq!(a.current().unwrap().number, 29);
+        press(&mut a, 'l', now);
+        assert_eq!(a.col, 3);
+    }
+
+    #[test]
+    fn exclusion_hides_at_once_and_can_be_undone() {
+        let now = crate::text::now();
+        let mut a = app(now);
+        let shown = |a: &App| a.cols.iter().map(Vec::len).sum::<usize>();
+        let before = shown(&a);
+        assert_eq!(press(&mut a, 'x', now), Some(Action::SaveConfig));
+        assert_eq!(a.cfg.exclude, ["example/web-app"]);
+        assert_eq!(shown(&a), before - 2);
+        assert!(a.message.as_ref().unwrap().0.contains('u'));
+        assert_eq!(press(&mut a, 'u', now), Some(Action::SaveConfig));
+        assert!(a.cfg.exclude.is_empty());
+        assert_eq!(shown(&a), before);
+        // The list brings back what was excluded long ago.
+        a.cfg.exclude("example/gone");
+        press(&mut a, 'e', now);
+        let Mode::Repos { list, .. } = &a.mode else {
+            panic!()
+        };
+        assert!(list.contains(&"example/gone".to_owned()) && list.len() == 5);
+    }
+
+    #[test]
+    fn hold_takes_a_reason_and_toggles() {
+        let now = crate::text::now();
+        let mut a = app(now);
+        press(&mut a, '3', now);
+        press(&mut a, 'p', now);
+        for c in "リリース待ち".chars() {
+            press(&mut a, c, now);
+        }
+        let Some(Action::EditLocal(e)) = a.key(KeyEvent::from(KeyCode::Enter), now) else {
+            panic!()
+        };
+        let id = a.current().unwrap().id.clone();
+        e.apply(&mut a.local);
+        assert_eq!(a.local.holds[&id].reason, "リリース待ち");
+        let Some(Action::EditLocal(e)) = press(&mut a, 'p', now) else {
+            panic!()
+        };
+        e.apply(&mut a.local);
+        assert!(a.local.holds.is_empty());
+    }
+
+    #[test]
+    fn choice_stays_on_its_card_when_others_move() {
+        let now = crate::text::now();
+        let mut a = app(now);
+        press(&mut a, 'j', now);
+        let id = a.current().unwrap().id.clone();
+        let next = demo::scene(1, now, (*a.board).clone());
+        a.set_board(Arc::new(next), now);
+        assert_eq!(a.current().unwrap().id, id);
+        assert!(a.slide);
+    }
+
+    #[test]
+    fn sleeps_a_minute_when_nothing_moves() {
+        let now = 1_800_000_000;
+        let mut a = app(now);
+        assert_eq!(a.next_change(now), now + 60);
+        a.say("x".into(), now);
+        assert_eq!(a.next_change(now), now + MESSAGE_SECS);
+        a.pulse.error = Some("x".into());
+        assert_eq!(a.next_change(now), now + 1);
+    }
+}

@@ -1,0 +1,261 @@
+//! Every word this tool shows. No other module contains display text.
+//!
+//! To add a language, copy `ja.rs`, translate it and add one line to `ALL`.
+//! `Labels` has no optional fields, so a missing phrase does not compile.
+//! Phrases that take values are functions, which leaves word order and plural
+//! forms to each language.
+
+mod en;
+mod ja;
+
+pub struct Labels {
+    // Board
+    pub columns: [&'static str; 4],
+    pub month_merged: &'static str,
+    pub all_repos: &'static str,
+    pub excluded_count: fn(usize) -> String,
+    pub today_merged: fn(usize) -> String,
+    pub just_updated: &'static str,
+    pub updated_ago: fn(&str) -> String,
+    pub loading: &'static str,
+    pub loading_left: fn(usize) -> String,
+    pub retry_in: fn(&str) -> String,
+    pub slowed_down: fn(&str) -> String,
+    pub empty_column: &'static str,
+    pub more_below: fn(usize) -> String,
+    pub too_small: &'static str,
+
+    // Durations
+    pub now: &'static str,
+    pub seconds: fn(i64) -> String,
+    pub minutes: fn(i64) -> String,
+    pub hours: fn(i64) -> String,
+    pub days: fn(i64) -> String,
+
+    // People
+    pub person: fn(&str) -> String,
+    pub and_others: fn(&str, usize) -> String,
+    pub former_user: &'static str,
+    pub hidden_team: &'static str,
+
+    // What a card says
+    pub conflict: &'static str,
+    pub ci_failed: &'static str,
+    pub ci_failed_one: fn(&str) -> String,
+    pub ci_failed_many: fn(usize) -> String,
+    pub changes_requested: &'static str,
+    pub changes_requested_by: fn(&str) -> String,
+    pub threads: fn(usize) -> String,
+    pub threads_or_more: fn(usize) -> String,
+    pub comments: fn(usize) -> String,
+    pub behind: &'static str,
+    pub blocked: &'static str,
+    pub no_reviewer: &'static str,
+    pub rereview_not_requested: &'static str,
+    pub draft: &'static str,
+    pub rereview_by: fn(&str) -> String,
+    pub details_missing: &'static str,
+    pub ci_running: &'static str,
+    pub approved_ci_running: &'static str,
+    pub checking_merge: &'static str,
+    pub parent_first: fn(u32) -> String,
+    pub in_merge_queue: &'static str,
+    pub approved: &'static str,
+    pub approved_no_ci: &'static str,
+    pub no_review_needed: &'static str,
+    pub pushed_after_approval: &'static str,
+    pub also_threads: &'static str,
+    pub also_comments: &'static str,
+    pub on_hold: &'static str,
+    pub on_hold_for: fn(&str) -> String,
+    pub followups: fn(usize) -> String,
+
+    // Keys, shown as (key, what it does)
+    pub footer: &'static [(&'static str, &'static str)],
+    pub footer_quit: (&'static str, &'static str),
+    pub help_title: &'static str,
+    pub help: &'static [(&'static str, &'static str)],
+
+    // Detail
+    pub detail_branch: &'static str,
+    pub detail_state: &'static str,
+    pub detail_reviewers: &'static str,
+    pub detail_checks: &'static str,
+    pub detail_threads: &'static str,
+    pub detail_followups: &'static str,
+    pub detail_hold: &'static str,
+    pub review_approved: &'static str,
+    pub review_changes: &'static str,
+    pub review_pending: &'static str,
+    pub bot: &'static str,
+    pub detail_footer: &'static [(&'static str, &'static str)],
+
+    // Repositories to leave out
+    pub repos_title: &'static str,
+    pub repos_empty: &'static str,
+    pub repos_footer: &'static [(&'static str, &'static str)],
+
+    // Messages
+    pub excluded: fn(&str) -> String,
+    pub included: fn(&str) -> String,
+    pub hold_prompt: &'static str,
+    pub hold_footer: &'static [(&'static str, &'static str)],
+    pub hold_off: fn(&str) -> String,
+    pub followup_done: fn(&str) -> String,
+    pub followup_undone: fn(&str) -> String,
+    pub no_followups: &'static str,
+    pub cannot_open: fn(&str) -> String,
+    pub cannot_save: fn(&str) -> String,
+    pub refreshing: &'static str,
+
+    // Problems
+    pub offline: &'static str,
+    pub no_gh: &'static str,
+    pub not_logged_in: fn(&str) -> String,
+    pub login_expired: &'static str,
+    pub rate_limited: &'static str,
+    pub server_error: fn(u16) -> String,
+    pub unreadable: fn(&str) -> String,
+    pub refused: fn(&str) -> String,
+    pub sso_needed: &'static str,
+    pub some_hidden: &'static str,
+    pub timed_out: &'static str,
+    pub no_terminal: &'static str,
+
+    // Settings
+    pub config_syntax: fn(&str, &str) -> String,
+    pub config_range: fn(&str, u32, u32) -> String,
+    pub config_repo: fn(&str) -> String,
+    pub config_host: fn(&str) -> String,
+    pub config_lang: fn(&str) -> String,
+    pub config_saved: fn(&str) -> String,
+
+    // Commands
+    pub cli_about: &'static str,
+    pub cli_examples: &'static str,
+    pub cli_watch: &'static str,
+    pub cli_status: &'static str,
+    pub cli_status_after: &'static str,
+    pub cli_status_target: &'static str,
+    pub cli_status_json: &'static str,
+    pub cli_status_column: &'static str,
+    pub cli_status_branch: &'static str,
+    pub cli_status_max_age: &'static str,
+    pub cli_status_refresh: &'static str,
+    pub cli_config: &'static str,
+    pub cli_config_exclude: &'static str,
+    pub cli_config_include: &'static str,
+    pub cli_config_animation: &'static str,
+    pub cli_config_compact: &'static str,
+    pub cli_config_ascii: &'static str,
+    pub cli_config_lang: &'static str,
+    pub cli_doctor: &'static str,
+    pub cli_demo: &'static str,
+    pub watch_started: fn(&str) -> String,
+
+    // status
+    pub status_none: &'static str,
+    pub status_stale: fn(&str) -> String,
+    pub status_not_running: &'static str,
+    pub status_not_found: fn(&str) -> String,
+    pub status_ambiguous: fn(&str, &str) -> String,
+    pub status_summary: fn([usize; 4], u32) -> String,
+
+    // doctor
+    pub doctor_login: fn(&str, &str) -> String,
+    pub doctor_header: &'static str,
+    pub doctor_list: &'static str,
+    pub doctor_watch: &'static str,
+    pub doctor_detail: &'static str,
+    pub doctor_row: fn(&str, usize, u32, u64) -> String,
+    pub doctor_total: fn(u32, u32, u32) -> String,
+    pub doctor_left: fn(u32, u32, &str) -> String,
+    pub doctor_ok: &'static str,
+    pub doctor_tight: &'static str,
+    pub doctor_data: fn(&str) -> String,
+}
+
+impl std::fmt::Debug for Labels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Labels")
+    }
+}
+
+/// The first one is used when the locale matches none.
+pub static ALL: &[(&str, &Labels)] = &[("en", &en::LABELS), ("ja", &ja::LABELS)];
+
+pub fn codes() -> Vec<&'static str> {
+    ALL.iter().map(|(code, _)| *code).collect()
+}
+
+/// An explicit setting wins, then the locale of the terminal.
+pub fn choose(setting: Option<&str>) -> &'static Labels {
+    pick(
+        ALL,
+        setting.map(str::to_owned).or_else(|| {
+            ["LC_ALL", "LC_MESSAGES", "LANG"]
+                .into_iter()
+                .filter_map(|k| std::env::var(k).ok())
+                .find(|v| !v.is_empty())
+        }),
+    )
+}
+
+fn pick(all: &[(&str, &'static Labels)], wanted: Option<String>) -> &'static Labels {
+    let wanted = wanted.unwrap_or_default().to_lowercase();
+    all.iter()
+        .find(|(code, _)| wanted.split(['_', '-', '.']).next() == Some(*code))
+        .unwrap_or(&all[0])
+        .1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locale_and_setting_choose() {
+        let now = |s: Option<&str>| pick(ALL, s.map(str::to_owned)).now;
+        assert_eq!(now(Some("ja_JP.UTF-8")), "今");
+        assert_eq!(now(Some("ja")), "今");
+        assert_eq!(now(Some("en_US.UTF-8")), "now");
+        assert_eq!(now(Some("fr_FR.UTF-8")), "now");
+        assert_eq!(now(Some("C")), "now");
+        assert_eq!(now(None), "now");
+    }
+
+    /// Display text belongs in this folder. Tests and comments are exempt.
+    #[test]
+    fn no_display_text_elsewhere() {
+        fn visit(dir: &std::path::Path, bad: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    if !path.ends_with("ui_labels") {
+                        visit(&path, bad);
+                    }
+                    continue;
+                }
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                // Sample data and default search phrases are data, not labels.
+                if ["demo.rs", "config.rs"].contains(&name.as_str()) {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let code = text.split("#[cfg(test)]").next().unwrap();
+                for (n, line) in code.lines().enumerate() {
+                    let line = line.split("//").next().unwrap();
+                    if line.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c)) {
+                        bad.push(format!("{name}:{}", n + 1));
+                    }
+                }
+            }
+        }
+        let mut bad = Vec::new();
+        visit(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut bad,
+        );
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+}

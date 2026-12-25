@@ -1,0 +1,39 @@
+[package]
+name = "prlane"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+authors = ["Hiro-Chiba"]
+description = "Watch your GitHub pull requests on a terminal kanban board"
+license = "MIT"
+repository = "https://github.com/Hiro-Chiba/prlane"
+readme = "README.md"
+keywords = ["github", "pull-request", "kanban", "tui", "terminal"]
+categories = ["command-line-utilities"]
+# Ship only what building and testing the crate needs.
+include = ["/src/**/*", "/tests/**/*", "/Cargo.toml", "/Cargo.lock", "/README.md", "/README_ja.md", "/LICENSE"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+dirs = "7"
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-concatenated", "tzdb-zoneinfo"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-width = "0.2"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.4"
+
+[profile.release]
+lto = true
+strip = true
+opt-level = "s"
+codegen-units = 1
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

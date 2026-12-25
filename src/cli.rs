@@ -1,0 +1,225 @@
+use crate::classify::Column;
+use crate::config::Config;
+use crate::files::Paths;
+use crate::runner::{self, Runner, Update};
+use crate::status::{self, Ask};
+use crate::ui_labels::{self, Labels};
+use crate::{doctor, text, ui};
+use clap::builder::PossibleValuesParser;
+use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
+use std::io::{IsTerminal, Write};
+use std::process::ExitCode;
+use std::sync::mpsc;
+
+fn command(l: &'static Labels) -> Command {
+    let on_off = |name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .value_name("on|off")
+            .value_parser(PossibleValuesParser::new(["on", "off"]))
+            .hide_possible_values(true)
+            .help(help)
+    };
+    let repo = |name: &'static str, help: &'static str| {
+        Arg::new(name)
+            .long(name)
+            .value_name("owner/name")
+            .action(ArgAction::Append)
+            .help(help)
+    };
+    Command::new("prlane")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about(l.cli_about)
+        .after_help(l.cli_examples)
+        .subcommand(Command::new("watch").about(l.cli_watch))
+        .subcommand(
+            Command::new("status")
+                .about(l.cli_status)
+                .after_help(l.cli_status_after)
+                .arg(
+                    Arg::new("target")
+                        .value_name("PR")
+                        .help(l.cli_status_target),
+                )
+                .arg(
+                    Arg::new("branch")
+                        .long("branch")
+                        .value_name("NAME")
+                        .conflicts_with("target")
+                        .help(l.cli_status_branch),
+                )
+                .arg(
+                    Arg::new("column")
+                        .long("column")
+                        .value_name("COLUMN")
+                        .value_parser(PossibleValuesParser::new(Column::ALL.map(Column::code)))
+                        .help(l.cli_status_column),
+                )
+                .arg(
+                    Arg::new("json")
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .help(l.cli_status_json),
+                )
+                .arg(
+                    Arg::new("max-age")
+                        .long("max-age")
+                        .value_name("SECONDS")
+                        .value_parser(value_parser!(i64).range(0..))
+                        .help(l.cli_status_max_age),
+                )
+                .arg(
+                    Arg::new("refresh")
+                        .long("refresh")
+                        .action(ArgAction::SetTrue)
+                        .help(l.cli_status_refresh),
+                ),
+        )
+        .subcommand(
+            Command::new("config")
+                .about(l.cli_config)
+                .arg(repo("exclude", l.cli_config_exclude))
+                .arg(repo("include", l.cli_config_include))
+                .arg(on_off("animation", l.cli_config_animation))
+                .arg(on_off("compact", l.cli_config_compact))
+                .arg(on_off("ascii", l.cli_config_ascii))
+                .arg(
+                    Arg::new("lang")
+                        .long("lang")
+                        .value_name("CODE")
+                        .value_parser(PossibleValuesParser::new(ui_labels::codes()))
+                        .help(l.cli_config_lang),
+                ),
+        )
+        .subcommand(Command::new("doctor").about(l.cli_doctor))
+        .subcommand(Command::new("demo").about(l.cli_demo))
+}
+
+pub fn main() -> ExitCode {
+    // Help text needs a language before any setting is known to be valid.
+    let m = command(ui_labels::choose(None)).get_matches();
+    let paths = match Paths::locate() {
+        Ok(p) => p,
+        Err(e) => return fail(&e.to_string()),
+    };
+    let cfg = match Config::load(&paths.config_file()) {
+        Ok(c) => c,
+        Err(e) => return fail(&e.message(ui_labels::choose(None))),
+    };
+    let l = cfg.labels();
+    let result = match m.subcommand() {
+        Some(("status", a)) => return status(&paths, &cfg, a),
+        Some(("config", a)) => config(&paths, cfg, a),
+        Some(("demo", _)) => ui::demo(cfg),
+        other => match cfg.host() {
+            Err(e) => Err(e.message(l)),
+            Ok(host) => match other {
+                Some(("watch", _)) => watch(paths, cfg, host),
+                Some(("doctor", _)) => doctor::run(&cfg, &host, &paths).map(|s| print(&(s + "\n"))),
+                _ => ui::run(paths, cfg, host),
+            },
+        },
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(&e),
+    }
+}
+
+fn fail(message: &str) -> ExitCode {
+    let _ = writeln!(std::io::stderr(), "prlane: {message}");
+    ExitCode::FAILURE
+}
+
+/// A closed pipe, as in `prlane status | head`, is not an error.
+fn print(s: &str) {
+    let mut out = std::io::stdout();
+    let _ = out.write_all(s.as_bytes()).and_then(|()| out.flush());
+}
+
+fn status(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
+    let l = cfg.labels();
+    if a.get_flag("refresh") {
+        let done = cfg
+            .host()
+            .map_err(|e| e.message(l))
+            .and_then(|h| runner::refresh_once(paths, cfg, &h));
+        if let Err(e) = done {
+            let _ = writeln!(std::io::stderr(), "prlane: {e}");
+        }
+    }
+    let ask = Ask {
+        target: a.get_one::<String>("target").cloned(),
+        branch: a.get_one::<String>("branch").cloned(),
+        column: a
+            .get_one::<String>("column")
+            .and_then(|c| Column::ALL.into_iter().find(|k| k.code() == c)),
+        json: a.get_flag("json"),
+        max_age: a.get_one::<i64>("max-age").copied(),
+    };
+    let r = status::answer(paths, &ask, l, text::now());
+    print(&r.out);
+    let _ = std::io::stderr().write_all(r.err.as_bytes());
+    ExitCode::from(r.code)
+}
+
+fn config(paths: &Paths, mut cfg: Config, a: &ArgMatches) -> Result<(), String> {
+    let path = paths.config_file();
+    let before = cfg.clone();
+    for r in a.get_many::<String>("exclude").into_iter().flatten() {
+        cfg.exclude(r);
+    }
+    for r in a.get_many::<String>("include").into_iter().flatten() {
+        cfg.include(r);
+    }
+    let on = |name: &str| a.get_one::<String>(name).map(|v| v == "on");
+    cfg.animation = on("animation").unwrap_or(cfg.animation);
+    cfg.compact = on("compact").unwrap_or(cfg.compact);
+    cfg.ascii = on("ascii").unwrap_or(cfg.ascii);
+    if let Some(c) = a.get_one::<String>("lang") {
+        cfg.lang = Some(c.clone());
+    }
+    let l = cfg.labels();
+    if cfg != before {
+        cfg.save(&path).map_err(|e| e.message(l))?;
+        // A running board picks the change up at once.
+        let _ = paths.poke();
+        print(&((l.config_saved)(&path.display().to_string()) + "\n"));
+    } else {
+        let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+        print(&format!("{}\n{json}\n", path.display()));
+    }
+    Ok(())
+}
+
+fn watch(paths: Paths, cfg: Config, host: String) -> Result<(), String> {
+    let l = cfg.labels();
+    let quiet = !std::io::stderr().is_terminal();
+    let say = move |s: &str| {
+        let _ = writeln!(std::io::stderr(), "{} {s}", text::hms(text::now()));
+    };
+    if !quiet {
+        say(&(l.watch_started)(&paths.data_dir().display().to_string()));
+    }
+    // Held open for as long as the program runs.
+    let (_keep, commands) = mpsc::channel();
+    let mut last: Option<String> = None;
+    Runner {
+        paths,
+        cfg,
+        host,
+        commands,
+        publish: move |u| {
+            if let Update::Pulse(p) = u {
+                let problem = p.error.or(p.warning);
+                if problem != last {
+                    say(problem.as_deref().unwrap_or(l.just_updated));
+                    last = problem;
+                }
+            }
+            true
+        },
+    }
+    .run()
+    .map_err(|e| (l.cannot_save)(&e.to_string()))
+}

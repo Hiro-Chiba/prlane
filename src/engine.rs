@@ -1,0 +1,929 @@
+//! Fetching. One `step` sends at most one query, and never two at a time.
+//!
+//! Three kinds of query share the work.
+//! - watch: the state of every open pull request, every 5 seconds. One point per 100.
+//! - list: new pull requests, today's merges, the monthly count, every 30 seconds.
+//! - detail: only what changed. Quiet changes, such as a resolved thread, are found by taking turns.
+
+use crate::classify::{Ci, PrState};
+use crate::client::{FetchError, Reply, Transport};
+use crate::config::{Config, Rules, Scope};
+use crate::digest;
+use crate::model::{Board, FILE_VERSION, Pulse};
+use crate::pace::{Pace, Quota};
+use crate::query::{self, *};
+use crate::store::Store;
+use crate::text::{Ts, day_start, iso, month_start};
+use crate::ui_labels::Labels;
+use serde_json::json;
+use std::collections::HashSet;
+use std::time::Instant;
+
+/// How often to look again without any sign of change. Sooner with open threads.
+const REVIEW_TALKING_SECS: i64 = 30;
+const REVIEW_QUIET_SECS: i64 = 600;
+const REFRESH_CHECKS_SECS: i64 = 300;
+/// Before trying again when the details of a pull request cannot be read.
+const BROKEN_SECS: i64 = 300;
+/// GitHub limits how much a search can exclude. The rest is dropped here.
+const MAX_EXCLUDES_IN_QUERY: usize = 5;
+const MIN_PAGE: usize = 10;
+
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    /// Asked once. There may be more, so call again right away.
+    Worked,
+    /// Nothing to do until then.
+    Idle(Ts),
+}
+
+#[derive(Clone, Debug)]
+enum Job {
+    List,
+    Page {
+        q: String,
+        after: String,
+        merged: bool,
+    },
+    Probe(Vec<String>),
+    Detail {
+        ids: Vec<String>,
+        threads: usize,
+    },
+    Checks(Vec<String>),
+}
+
+/// A further page of a list.
+#[derive(Debug)]
+struct More {
+    q: String,
+    after: String,
+    merged: bool,
+}
+
+#[derive(Debug)]
+pub struct Engine<T> {
+    net: T,
+    store: Store,
+    scope: Scope,
+    rules: Rules,
+    labels: &'static Labels,
+    pace: Pace,
+    pub pulse: Pulse,
+    next_watch: Ts,
+    next_list: Ts,
+    /// After a failure, ask nothing before this.
+    hold_until: Ts,
+    more: Vec<More>,
+    probing: Vec<Vec<String>>,
+    /// Pull requests with many threads, read again one by one with a wider limit.
+    wide: Vec<String>,
+    /// Second looks allowed after the current list.
+    reviews_left: u32,
+    page: usize,
+    batch: usize,
+    seen_at: Ts,
+    last_now: Ts,
+    dirty: bool,
+    renewed: bool,
+}
+
+impl<T: Transport> Engine<T> {
+    pub fn new(net: T, host: &str, cfg: &Config, previous: Option<(Board, Pulse)>) -> Self {
+        let scope = cfg.scope();
+        let (board, pulse) = previous.unzip();
+        let store = Store::new(host, board, &scope);
+        let fetched_at = if store.board.prs.is_empty() {
+            0
+        } else {
+            pulse.map_or(0, |p| p.fetched_at)
+        };
+        Engine {
+            net,
+            store,
+            scope,
+            rules: cfg.rules(),
+            labels: cfg.labels(),
+            pace: Pace::new(cfg.watch_seconds, cfg.list_seconds),
+            pulse: Pulse {
+                version: FILE_VERSION,
+                fetched_at,
+                interval: cfg.watch_seconds,
+                ..Pulse::default()
+            },
+            next_watch: 0,
+            next_list: 0,
+            hold_until: 0,
+            more: Vec::new(),
+            probing: Vec::new(),
+            wide: Vec::new(),
+            reviews_left: 0,
+            page: LIST_PAGE,
+            batch: DETAIL_MAX,
+            seen_at: 0,
+            last_now: 0,
+            dirty: false,
+            renewed: false,
+        }
+    }
+
+    pub fn board(&self) -> &Board {
+        &self.store.board
+    }
+
+    /// `true` once after every change to the board.
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// Refresh now. Does not skip the wait after a failure or for the quota.
+    pub fn refresh(&mut self) {
+        self.next_list = 0;
+        self.next_watch = 0;
+    }
+
+    /// Takes over changed settings without starting from scratch.
+    pub fn reconfigure(&mut self, cfg: &Config) {
+        self.scope = cfg.scope();
+        self.rules = cfg.rules();
+        self.labels = cfg.labels();
+        self.pace.watch_secs = cfg.watch_seconds;
+        self.pace.list_secs = cfg.list_seconds;
+        let scope = &self.scope;
+        let before = self.store.board.prs.len();
+        self.store.board.prs.retain(|p| scope.includes(&p.repo));
+        self.dirty |= before != self.store.board.prs.len();
+        // Read every pull request again under the new rules.
+        for p in &mut self.store.board.prs {
+            p.detail_at = 0;
+        }
+        self.refresh();
+    }
+
+    pub fn step(&mut self, now: Ts) -> Step {
+        // The clock went back a long way, so plan again.
+        if now + 5 < self.last_now {
+            self.next_list = now;
+            self.next_watch = now;
+            self.hold_until = now;
+        }
+        self.last_now = now;
+        if now < self.hold_until {
+            return Step::Idle(self.hold_until);
+        }
+        if let Some(until) = self.pace.blocked_until(now) {
+            self.wait_for_quota(now, until);
+            return Step::Idle(until);
+        }
+        let Some(job) = self.plan(now) else {
+            return Step::Idle(self.next_watch.min(self.next_list));
+        };
+        let before = self.store.board.clone();
+        let started = Instant::now();
+        let result = self.run(&job, now);
+        self.pace.took(started.elapsed().as_millis() as u64);
+        match result {
+            Ok(()) => {
+                self.pace.succeeded();
+                self.renewed = false;
+                self.pulse.error = None;
+                self.pulse.next_try_at = 0;
+                self.store.refile(now);
+                self.finish_round(now);
+            }
+            Err(e) => self.fail(&job, e, now),
+        }
+        self.dirty |= before != self.store.board;
+        Step::Worked
+    }
+
+    /// Picks the next query from the state of the board, so a failure loses nothing.
+    fn plan(&mut self, now: Ts) -> Option<Job> {
+        if let Some(m) = self.more.pop() {
+            return Some(Job::Page {
+                q: m.q,
+                after: m.after,
+                merged: m.merged,
+            });
+        }
+        if let Some(id) = self.wide.pop() {
+            return Some(Job::Detail {
+                ids: vec![id],
+                threads: THREADS_WIDE,
+            });
+        }
+        let prs = &self.store.board.prs;
+        let stale: Vec<String> = prs
+            .iter()
+            .filter(|p| p.detail.is_none() || p.detail_key != p.light_key)
+            .take(self.batch)
+            .map(|p| p.id.clone())
+            .collect();
+        if !stale.is_empty() {
+            return Some(Job::Detail {
+                ids: stale,
+                threads: THREADS_PER_PR,
+            });
+        }
+        let checks: Vec<String> = prs
+            .iter()
+            .filter(|p| p.state == PrState::Open && p.ci == Ci::Failed)
+            .filter(|p| now - p.checks_at >= REFRESH_CHECKS_SECS)
+            .take(CHECKS_MAX)
+            .map(|p| p.id.clone())
+            .collect();
+        if !checks.is_empty() {
+            return Some(Job::Checks(checks));
+        }
+        if let Some(ids) = self.probing.pop() {
+            return Some(Job::Probe(ids));
+        }
+        if now >= self.next_list {
+            return Some(Job::List);
+        }
+        if self.reviews_left > 0 {
+            self.reviews_left -= 1;
+            let mut old: Vec<_> = prs
+                .iter()
+                .filter(|p| {
+                    let d = p.detail.as_ref();
+                    let missing = d.is_some_and(|d| d.missing);
+                    let talking = p.state == PrState::Open
+                        && d.is_some_and(|d| !d.threads.is_empty() || !d.comments.is_empty());
+                    let after = if missing {
+                        BROKEN_SECS
+                    } else if talking {
+                        REVIEW_TALKING_SECS
+                    } else {
+                        REVIEW_QUIET_SECS
+                    };
+                    now - p.detail_at >= after
+                })
+                .collect();
+            old.sort_by_key(|p| p.detail_at);
+            let ids: Vec<String> = old.iter().take(self.batch).map(|p| p.id.clone()).collect();
+            if !ids.is_empty() {
+                return Some(Job::Detail {
+                    ids,
+                    threads: THREADS_PER_PR,
+                });
+            }
+        }
+        if now >= self.next_watch {
+            let open: Vec<String> = prs
+                .iter()
+                .filter(|p| p.state == PrState::Open)
+                .map(|p| p.id.clone())
+                .collect();
+            self.seen_at = now;
+            if open.is_empty() {
+                // Nothing to watch, so wait for the next list.
+                self.next_watch = self.next_list.max(now + 1);
+                return None;
+            }
+            self.probing = open.chunks(PROBE_MAX).map(<[_]>::to_vec).collect();
+            return self.probing.pop().map(Job::Probe);
+        }
+        None
+    }
+
+    fn run(&mut self, job: &Job, now: Ts) -> Result<(), FetchError> {
+        match job {
+            Job::List => self.list(now),
+            Job::Page { q, after, merged } => {
+                let r: Reply<PageData> = self.net.send(
+                    query::PAGE,
+                    json!({"q": q, "first": self.page, "after": after}),
+                )?;
+                self.account(r.data.rate_limit.as_ref(), true);
+                self.take_page(r.data.page, q, *merged);
+                Ok(())
+            }
+            Job::Probe(ids) => {
+                let r: Reply<NodesData<Light>> =
+                    self.net.send(query::PROBE, json!({ "ids": ids }))?;
+                self.account(r.data.rate_limit.as_ref(), false);
+                self.take_nodes(ids, r.data.nodes, |me, l| me.store.apply_light(l));
+                Ok(())
+            }
+            Job::Detail { ids, threads } => {
+                let r: Reply<NodesData<RawDetail>> = self
+                    .net
+                    .send(query::DETAIL, json!({"ids": ids, "threads": threads}))?;
+                self.account(r.data.rate_limit.as_ref(), true);
+                let viewer = self.store.board.viewer.clone();
+                let threads = *threads;
+                self.take_nodes(ids, r.data.nodes, |me, raw| {
+                    let d = digest::detail(&raw, &viewer, &me.rules);
+                    if threads < THREADS_WIDE
+                        && raw.review_threads.total_count > raw.review_threads.nodes.len()
+                    {
+                        me.wide.push(raw.id.clone());
+                    }
+                    me.store.apply_detail(&raw.id, d, now);
+                });
+                self.batch = (self.batch + 1).min(DETAIL_MAX);
+                Ok(())
+            }
+            Job::Checks(ids) => {
+                let r: Reply<NodesData<RawChecks>> =
+                    self.net.send(query::CHECKS, json!({ "ids": ids }))?;
+                self.account(r.data.rate_limit.as_ref(), true);
+                self.take_nodes(ids, r.data.nodes, |me, raw| {
+                    let c = digest::failed_checks(&raw);
+                    me.store.apply_checks(&raw.id, c, now);
+                });
+                Ok(())
+            }
+        }
+    }
+
+    fn list(&mut self, now: Ts) -> Result<(), FetchError> {
+        let month = month_start(now);
+        let mut skip = String::new();
+        for r in self.scope.exclude.iter().take(MAX_EXCLUDES_IN_QUERY) {
+            skip.push_str(" -repo:");
+            skip.push_str(r);
+        }
+        let open = format!("is:pr is:open archived:false author:@me sort:updated-desc{skip}");
+        let merged = format!(
+            "is:pr is:merged author:@me merged:>={} sort:updated-desc{skip}",
+            iso(day_start(now))
+        );
+        let month_q = format!("is:pr is:merged author:@me merged:>={}{skip}", iso(month));
+        self.seen_at = now;
+        let r: Reply<ListData> = self.net.send(
+            query::LIST,
+            json!({"open": open, "merged": merged, "month": month_q, "first": self.page}),
+        )?;
+        self.pulse.warning = r.warning.map(|w| w.message(self.labels));
+        let d = r.data;
+        self.account(d.rate_limit.as_ref(), true);
+        self.store.set_viewer(&d.viewer.login);
+        self.store.board.month_merged = d.month.issue_count;
+        self.store.board.month_start = month;
+        self.take_page(d.open, &open, false);
+        self.take_page(d.merged, &merged, true);
+        self.page = (self.page + 5).min(LIST_PAGE);
+        self.reviews_left = 1;
+        self.next_list = now + i64::from(self.pace.list_delay(now));
+        Ok(())
+    }
+
+    fn take_page(&mut self, page: SearchPage, q: &str, merged: bool) {
+        for l in page.nodes.into_iter().flatten() {
+            if self.scope.includes(&l.repository.name_with_owner) {
+                self.store.apply_light(l);
+            }
+        }
+        if let (true, Some(after)) = (page.page_info.has_next_page, page.page_info.end_cursor) {
+            self.more.push(More {
+                q: q.to_owned(),
+                after,
+                merged,
+            });
+        }
+    }
+
+    /// A `null` is a pull request that is gone or no longer visible.
+    fn take_nodes<N>(
+        &mut self,
+        ids: &[String],
+        nodes: Vec<Option<N>>,
+        mut apply: impl FnMut(&mut Self, N),
+    ) {
+        for (id, node) in ids.iter().zip(nodes) {
+            match node {
+                Some(n) => apply(self, n),
+                None => self.store.remove(id),
+            }
+        }
+    }
+
+    fn account(&mut self, rl: Option<&RateLimit>, listing: bool) {
+        let Some(rl) = rl else { return };
+        self.pace.quota = Some(Quota {
+            limit: rl.limit,
+            remaining: rl.remaining,
+            reset_at: rl.reset_at,
+        });
+        self.pulse.remaining = Some(rl.remaining);
+        self.pulse.limit = Some(rl.limit);
+        if listing {
+            self.pace.spent_list(rl.cost);
+        } else {
+            self.pace.spent_watch(rl.cost);
+        }
+    }
+
+    /// The round counts as done once nothing is left over.
+    fn finish_round(&mut self, now: Ts) {
+        let pending = !self.more.is_empty()
+            || !self.probing.is_empty()
+            || !self.wide.is_empty()
+            || self
+                .store
+                .board
+                .prs
+                .iter()
+                .any(|p| p.detail.is_none() || p.detail_key != p.light_key);
+        if pending {
+            return;
+        }
+        let delay = self.pace.watch_delay(now);
+        self.pulse.fetched_at = self.seen_at;
+        self.pulse.interval = delay;
+        self.next_watch = self.next_watch.max(self.seen_at + i64::from(delay));
+        self.store.prime();
+    }
+
+    fn wait_for_quota(&mut self, now: Ts, until: Ts) {
+        self.pulse.error = Some(
+            FetchError::Limited {
+                until: None,
+                wait: None,
+            }
+            .message(self.labels),
+        );
+        self.pulse.next_try_at = until;
+        self.hold_until = until.max(now + 1);
+    }
+
+    fn fail(&mut self, job: &Job, e: FetchError, now: Ts) {
+        let backoff = i64::from(self.pace.failed());
+        let mut until = now + backoff;
+        match &e {
+            FetchError::Server(502 | 504) => match job {
+                // Took too long, so ask for half as much.
+                Job::Detail { ids, .. } if ids.len() > 1 => {
+                    self.batch = (ids.len() / 2).max(1);
+                }
+                Job::Detail { ids, .. } => {
+                    for id in ids {
+                        self.store.detail_failed(id, now);
+                    }
+                    self.store.refile(now);
+                }
+                Job::List | Job::Page { .. } => self.page = (self.page / 2).max(MIN_PAGE),
+                _ => {}
+            },
+            FetchError::Limited { until: u, wait } => {
+                // Do as told, or wait a minute or more when told nothing.
+                until = u
+                    .or(wait.map(|w| now + i64::from(w)))
+                    .unwrap_or(now + 60 * i64::from(self.pace.failures().min(10)))
+                    .max(now + 1);
+            }
+            FetchError::Auth(_) => {
+                if self.renewed {
+                    until = now + 60;
+                } else {
+                    // Carries on by itself if someone logged in again with `gh`.
+                    self.renewed = true;
+                    if self.net.renew().is_ok() {
+                        until = now + 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.pulse.error = Some(e.message(self.labels));
+        self.pulse.next_try_at = until;
+        self.hold_until = until;
+        // Start over. Missing details show up again from the state of the board.
+        self.more.clear();
+        self.probing.clear();
+        let known: HashSet<&str> = self.store.board.prs.iter().map(|p| p.id.as_str()).collect();
+        self.wide.retain(|id| known.contains(id.as_str()));
+        self.next_watch = until;
+        if matches!(job, Job::List | Job::Page { .. }) {
+            self.next_list = until;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classify::Column;
+    use crate::client::AuthError;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+    use std::collections::{BTreeMap, VecDeque};
+
+    const T0: Ts = 1_800_000_000;
+
+    /// Answers like GitHub would, from a small table of pull requests.
+    #[derive(Default)]
+    struct Fake {
+        prs: BTreeMap<u32, (Value, Value)>,
+        fail: VecDeque<FetchError>,
+        /// Ids whose details always time out.
+        poison: Vec<u32>,
+        log: Vec<(String, usize)>,
+        spent: u32,
+        remaining: u32,
+        renewed: u32,
+        clock: Ts,
+    }
+
+    fn ts(t: Ts) -> String {
+        jiff::Timestamp::from_second(t).unwrap().to_string()
+    }
+
+    impl Fake {
+        fn add(&mut self, n: u32) {
+            let light = json!({
+                "id": format!("PR_{n}"), "number": n, "title": format!("title {n}"),
+                "url": format!("https://github.com/example/web/pull/{n}"), "state": "OPEN", "isDraft": false,
+                "createdAt": ts(T0 - 9_000), "updatedAt": ts(T0 - 9_000), "mergedAt": null,
+                "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED",
+                "headRefOid": "h1", "headRefName": format!("feat-{n}"), "baseRefName": "main",
+                "isInMergeQueue": false, "totalCommentsCount": 0,
+                "repository": {"nameWithOwner": "example/web"}, "statusCheckRollup": {"state": "SUCCESS"}
+            });
+            let aki = json!({"__typename": "User", "login": "aki"});
+            let detail = json!({
+                "id": format!("PR_{n}"), "headRefOid": "h1",
+                "commits": {"nodes": [{"commit": {"committedDate": ts(T0 - 9_000)}}]},
+                "reviews": {"nodes": []}, "opinions": {"nodes": []},
+                "reviewRequests": {"nodes": [{"requestedReviewer": aki}]},
+                "asked": {"nodes": [{"createdAt": ts(T0 - 8_000), "requestedReviewer": aki}]},
+                "labels": {"nodes": []}, "comments": {"nodes": []},
+                "reviewThreads": {"totalCount": 0, "nodes": []}
+            });
+            self.prs.insert(n, (light, detail));
+        }
+        fn light(&mut self, n: u32) -> &mut Value {
+            &mut self.prs.get_mut(&n).unwrap().0
+        }
+        fn detail(&mut self, n: u32) -> &mut Value {
+            &mut self.prs.get_mut(&n).unwrap().1
+        }
+        fn thread(&mut self, n: u32, count: usize) {
+            let at = ts(self.clock);
+            let t = json!({"isResolved": false, "path": "a.rs", "line": 1, "comments": {"nodes": [
+                {"bodyText": "why?", "createdAt": at, "url": "https://github.com/x", "author": {"__typename": "User", "login": "bo"}}]}});
+            self.detail(n)["reviewThreads"] = json!({"totalCount": count, "nodes": vec![t; count]});
+            self.light(n)["updatedAt"] = json!(at);
+        }
+        fn page(&self, want: &str, first: usize, skip: usize) -> Value {
+            let all: Vec<&Value> = self
+                .prs
+                .values()
+                .map(|p| &p.0)
+                .filter(|l| l["state"] == want)
+                .collect();
+            let nodes: Vec<&Value> = all.iter().skip(skip).take(first).copied().collect();
+            let end = skip + nodes.len();
+            json!({"pageInfo": {"hasNextPage": end < all.len(), "endCursor": end.to_string()}, "nodes": nodes})
+        }
+        fn count(&self, name: &str) -> usize {
+            self.log.iter().filter(|(q, _)| q == name).count()
+        }
+    }
+
+    impl Transport for &mut Fake {
+        fn send<T: DeserializeOwned>(
+            &mut self,
+            query: &'static str,
+            v: Value,
+        ) -> Result<Reply<T>, FetchError> {
+            let name = query[6..].split('(').next().unwrap().to_owned();
+            let ids: Vec<u32> = v["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| i.as_str().unwrap()[3..].parse().unwrap())
+                .collect();
+            self.log.push((name.clone(), ids.len()));
+            if let Some(e) = self.fail.pop_front() {
+                return Err(e);
+            }
+            let first = v["first"].as_u64().unwrap_or(0) as usize;
+            let threads = v["threads"].as_u64().unwrap_or(0) as usize;
+            // GitHub's published formula, see docs/architecture.md.
+            let cost = match name.as_str() {
+                "Detail" => ((ids.len() * (8 + threads)) as f64 / 100.0).round() as u32,
+                _ => 1,
+            }
+            .max(1);
+            self.spent += cost;
+            self.remaining = self.remaining.saturating_sub(cost);
+            let nodes = |pick: &dyn Fn(&(Value, Value)) -> Value| -> Vec<Value> {
+                ids.iter()
+                    .map(|n| self.prs.get(n).map_or(Value::Null, pick))
+                    .collect()
+            };
+            let mut data = match name.as_str() {
+                "List" => json!({
+                    "viewer": {"login": "me"}, "open": self.page("OPEN", first, 0),
+                    "merged": self.page("MERGED", first, 0), "month": {"issueCount": 7}}),
+                "Page" => {
+                    let want = if v["q"].as_str().unwrap().contains("is:open") {
+                        "OPEN"
+                    } else {
+                        "MERGED"
+                    };
+                    let skip = v["after"].as_str().unwrap().parse().unwrap();
+                    json!({"page": self.page(want, first, skip)})
+                }
+                "Probe" => json!({"nodes": nodes(&|p| p.0.clone())}),
+                "Detail" => {
+                    if ids.iter().any(|n| self.poison.contains(n)) {
+                        return Err(FetchError::Server(502));
+                    }
+                    json!({"nodes": nodes(&|p| {
+                        let mut d = p.1.clone();
+                        let t = d["reviewThreads"]["nodes"].as_array_mut().unwrap();
+                        t.truncate(threads);
+                        d
+                    })})
+                }
+                "Checks" => {
+                    json!({"nodes": nodes(&|p| json!({"id": p.0["id"], "statusCheckRollup": {"contexts": {"nodes": [
+                    {"__typename": "CheckRun", "name": "lint", "conclusion": "FAILURE", "detailsUrl": null}]}}}))})
+                }
+                other => panic!("{other}"),
+            };
+            data["rateLimit"] = json!({"cost": cost, "limit": 5_000, "remaining": self.remaining,
+                "resetAt": ts(T0 + 3_600)});
+            Ok(Reply {
+                data: serde_json::from_value(data).unwrap(),
+                warning: None,
+            })
+        }
+
+        fn renew(&mut self) -> Result<(), FetchError> {
+            self.renewed += 1;
+            Ok(())
+        }
+    }
+
+    fn fake(n: u32) -> Fake {
+        let mut f = Fake {
+            remaining: 5_000,
+            clock: T0,
+            ..Fake::default()
+        };
+        (1..=n).for_each(|i| f.add(i));
+        f
+    }
+
+    fn engine(f: &mut Fake) -> Engine<&mut Fake> {
+        Engine::new(f, "github.com", &Config::default(), None)
+    }
+
+    /// Runs until there is nothing to do and returns the time of the next step.
+    fn settle(e: &mut Engine<&mut Fake>, now: Ts) -> Ts {
+        for _ in 0..200 {
+            if let Step::Idle(at) = e.step(now) {
+                return at;
+            }
+        }
+        panic!("never settles");
+    }
+
+    fn column(e: &Engine<&mut Fake>, n: u32) -> Option<Column> {
+        e.board().prs.iter().find(|p| p.number == n)?.column
+    }
+
+    #[test]
+    fn first_round_loads_everything_and_then_waits_five_seconds() {
+        let mut f = fake(3);
+        let mut e = engine(&mut f);
+        assert_eq!(settle(&mut e, T0), T0 + 5);
+        assert_eq!(e.board().prs.len(), 3);
+        assert_eq!((e.board().month_merged, e.board().loading), (7, 0));
+        assert_eq!(column(&e, 1), Some(Column::InReview));
+        assert_eq!(e.pulse.fetched_at, T0);
+        assert!(e.board().prs.iter().all(|p| p.moved_at == 0));
+        let names: Vec<_> = f.log.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["List", "Detail"]);
+    }
+
+    #[test]
+    fn changes_show_up_with_the_next_watch() {
+        let mut f = fake(2);
+        let mut e = engine(&mut f);
+        let t = settle(&mut e, T0);
+        e.net.light(1)["statusCheckRollup"]["state"] = json!("FAILURE");
+        let t = settle(&mut e, t);
+        assert_eq!(column(&e, 1), Some(Column::NeedsWork));
+        let pr = &e.board().prs[0];
+        assert_eq!(
+            (pr.failed_checks[0].name.as_str(), pr.moved_at),
+            ("lint", T0 + 5)
+        );
+
+        // A comment needs the details, which come in the same round.
+        e.net.clock = t;
+        e.net.thread(2, 1);
+        let t = settle(&mut e, t);
+        assert_eq!(column(&e, 2), Some(Column::NeedsWork));
+
+        // A merge is noticed without waiting for the list.
+        let l = e.net.light(2);
+        l["state"] = json!("MERGED");
+        l["mergedAt"] = json!(ts(t));
+        settle(&mut e, t);
+        assert_eq!(column(&e, 2), Some(Column::Merged));
+        assert_eq!(e.net.count("List"), 1);
+    }
+
+    #[test]
+    fn a_resolved_thread_is_found_without_any_other_sign() {
+        let mut f = fake(1);
+        f.thread(1, 1);
+        let mut e = engine(&mut f);
+        let mut t = settle(&mut e, T0);
+        assert_eq!(column(&e, 1), Some(Column::NeedsWork));
+        e.net.detail(1)["reviewThreads"]["nodes"][0]["isResolved"] = json!(true);
+        while t < T0 + 65 {
+            t = settle(&mut e, t);
+        }
+        assert_eq!(column(&e, 1), Some(Column::InReview));
+    }
+
+    #[test]
+    fn an_hour_fits_well_within_the_quota() {
+        for (n, busy, most) in [(10, 0, 1_100), (60, 0, 1_400), (60, 10, 1_700)] {
+            let mut f = fake(n);
+            (1..=busy).for_each(|i| f.thread(i, 1));
+            let mut e = engine(&mut f);
+            let mut t = T0;
+            while t < T0 + 3_600 {
+                t = settle(&mut e, t).max(t + 1);
+            }
+            let (spent, probes, lists) = (e.net.spent, e.net.count("Probe"), e.net.count("List"));
+            println!("{n} open, {busy} with threads: {spent} points an hour, {probes} watches");
+            assert!(spent <= most, "{n} open: {spent} points");
+            // A list covers the open ones too, so it takes the place of a watch.
+            assert!(probes + lists >= 715, "{probes} {lists}");
+        }
+    }
+
+    #[test]
+    fn many_pull_requests_are_paged() {
+        let mut f = fake(120);
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        assert_eq!(e.board().prs.len(), 120);
+        assert_eq!(e.board().loading, 0);
+        settle(&mut e, T0 + 5);
+        assert_eq!(f.count("Page"), 2);
+        let probes: Vec<usize> = f
+            .log
+            .iter()
+            .filter(|(q, _)| q == "Probe")
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(probes.iter().sum::<usize>(), 120);
+        assert!(probes.iter().all(|n| *n <= 100));
+    }
+
+    #[test]
+    fn offline_keeps_the_board_and_backs_off() {
+        let mut f = fake(2);
+        let mut e = engine(&mut f);
+        let t = settle(&mut e, T0);
+        let before = e.board().clone();
+        e.net.fail = vec![FetchError::Network("x".into()); 3].into();
+        let mut waits = Vec::new();
+        let mut now = t;
+        for _ in 0..3 {
+            let next = settle(&mut e, now);
+            waits.push(next - now);
+            now = next;
+        }
+        assert_eq!(waits, [5, 10, 20]);
+        assert_eq!(e.board(), &before);
+        assert!(e.pulse.error.is_some());
+        assert_eq!(e.pulse.fetched_at, T0);
+        settle(&mut e, now);
+        assert!(e.pulse.error.is_none());
+        assert_eq!(e.pulse.fetched_at, now);
+    }
+
+    #[test]
+    fn one_unreadable_pull_request_does_not_hide_the_others() {
+        let mut f = fake(8);
+        f.poison = vec![5];
+        let mut e = engine(&mut f);
+        let mut now = T0;
+        while e.pulse.fetched_at == 0 {
+            now = settle(&mut e, now);
+            assert!(now < T0 + 200);
+        }
+        assert_eq!(e.board().loading, 0);
+        assert!(
+            e.board()
+                .prs
+                .iter()
+                .all(|p| p.column == Some(Column::InReview))
+        );
+        let missing: Vec<u32> = e
+            .board()
+            .prs
+            .iter()
+            .filter(|p| p.detail.as_ref().unwrap().missing)
+            .map(|p| p.number)
+            .collect();
+        assert_eq!(missing, [5]);
+    }
+
+    #[test]
+    fn limits_are_obeyed() {
+        let mut f = fake(1);
+        f.fail = vec![FetchError::Limited {
+            until: None,
+            wait: Some(90),
+        }]
+        .into();
+        let mut e = engine(&mut f);
+        assert_eq!(settle(&mut e, T0), T0 + 90);
+        e.refresh();
+        assert_eq!(
+            settle(&mut e, T0 + 1),
+            T0 + 90,
+            "a refresh does not jump the wait"
+        );
+        e.net.fail = vec![FetchError::Limited {
+            until: None,
+            wait: None,
+        }]
+        .into();
+        assert_eq!(
+            settle(&mut e, T0 + 90),
+            T0 + 210,
+            "a minute per failure when not told"
+        );
+        e.net.remaining = 1;
+        assert_eq!(settle(&mut e, T0 + 210), T0 + 3_601);
+        assert!(e.pulse.error.is_some());
+        assert_eq!(e.net.remaining, 0);
+    }
+
+    #[test]
+    fn expired_login_is_read_again_once() {
+        let mut f = fake(1);
+        f.fail = vec![FetchError::Auth(AuthError::Expired); 2].into();
+        let mut e = engine(&mut f);
+        assert_eq!(settle(&mut e, T0), T0 + 1);
+        assert_eq!(settle(&mut e, T0 + 1), T0 + 61);
+        settle(&mut e, T0 + 61);
+        assert!(e.pulse.error.is_none());
+        assert_eq!(f.renewed, 1);
+    }
+
+    #[test]
+    fn gone_closed_and_excluded_ones_leave() {
+        let mut f = fake(3);
+        let mut e = engine(&mut f);
+        let t = settle(&mut e, T0);
+        e.net.prs.remove(&1);
+        e.net.light(2)["state"] = json!("CLOSED");
+        let t = settle(&mut e, t);
+        assert_eq!(e.board().prs.len(), 1);
+        let mut c = Config::default();
+        c.exclude("example/web");
+        e.reconfigure(&c);
+        assert!(e.board().prs.is_empty());
+        settle(&mut e, t);
+        assert!(e.board().prs.is_empty());
+        e.reconfigure(&Config::default());
+        settle(&mut e, t + 1);
+        assert_eq!(e.board().prs.len(), 1);
+    }
+
+    #[test]
+    fn crowded_threads_are_read_in_full() {
+        let mut f = fake(1);
+        f.thread(1, 45);
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        assert_eq!(f.count("Detail"), 2);
+    }
+
+    #[test]
+    fn a_saved_board_saves_queries() {
+        let mut f = fake(40);
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        let saved = (e.board().clone(), e.pulse.clone());
+        assert_eq!(e.net.count("Detail"), 4);
+        let mut f = fake(40);
+        let mut e = Engine::new(&mut f, "github.com", &Config::default(), Some(saved));
+        settle(&mut e, T0 + 60);
+        assert_eq!(e.net.count("Detail"), 0);
+        assert!(e.board().prs.iter().all(|p| p.moved_at == 0));
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_freeze_it() {
+        let mut f = fake(1);
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        assert_eq!(settle(&mut e, T0 - 5_000), T0 - 4_995);
+    }
+}

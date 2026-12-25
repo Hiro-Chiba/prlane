@@ -1,0 +1,224 @@
+//! Made-up data for `prlane demo`, the documentation and the tests.
+
+use crate::classify::{Ci, Decision, Mergeability, PrState};
+use crate::config::Scope;
+use crate::model::{Board, Check, Detail, FILE_VERSION, Followup, Note, Pr, Pulse, Who};
+use crate::store::Store;
+use crate::text::{Ts, day_start};
+
+const HOUR: i64 = 3_600;
+
+fn who(name: &str, at: Ts) -> Who {
+    Who {
+        name: name.into(),
+        team: false,
+        at: Some(at),
+    }
+}
+
+fn pr(repo: &str, number: u32, title: &str, branch: &str, now: Ts) -> Pr {
+    Pr {
+        id: format!("demo-{repo}-{number}"),
+        repo: format!("example/{repo}"),
+        number,
+        title: title.into(),
+        url: format!("https://github.com/example/{repo}/pull/{number}"),
+        branch: branch.into(),
+        base: "main".into(),
+        head: "0000000".into(),
+        state: PrState::Open,
+        draft: false,
+        created_at: now - 50 * HOUR,
+        updated_at: now - HOUR,
+        merged_at: None,
+        ci: Ci::Passed,
+        merge: Mergeability::Ok,
+        merge_checking: false,
+        decision: Decision::ReviewRequired,
+        queued: false,
+        comments_total: 0,
+        light_key: 1,
+        detail: Some(Detail::default()),
+        detail_key: 1,
+        detail_at: now,
+        failed_checks: vec![],
+        checks_at: now,
+        parent: None,
+        column: None,
+        reason: None,
+        also: vec![],
+        since: now,
+        entered_at: now,
+        moved_at: 0,
+    }
+}
+
+fn edit(p: &mut Pr, f: impl FnOnce(&mut Detail)) {
+    f(p.detail.get_or_insert_default());
+}
+
+fn approve(p: &mut Pr, name: &str, at: Ts) {
+    p.decision = Decision::Approved;
+    edit(p, |d| {
+        d.reviewed = true;
+        d.pending.clear();
+        d.threads.clear();
+        d.approvals = vec![who(name, at)];
+    });
+}
+
+fn merge(p: &mut Pr, at: Ts) {
+    p.state = PrState::Merged;
+    p.merged_at = Some(at);
+}
+
+/// Today's merges stay today even when the demo runs just after midnight.
+fn earlier_today(now: Ts, ago: i64) -> Ts {
+    (now - ago).max(day_start(now))
+}
+
+fn prs(now: Ts) -> Vec<Pr> {
+    let mut v = Vec::new();
+
+    let mut p = pr("web-app", 142, "検索の絞り込み", "search-filter", now);
+    p.decision = Decision::ChangesRequested;
+    edit(&mut p, |d| {
+        d.reviewed = true;
+        d.blockers = vec![who("mika", now - 5 * HOUR)];
+        let note = |line, hours: i64, excerpt: &str| Note {
+            author: "mika".into(),
+            bot: false,
+            path: Some("src/search/filter.ts".into()),
+            line: Some(line),
+            at: now - hours * HOUR,
+            url: "https://github.com/example/web-app/pull/142#discussion_r1".into(),
+            excerpt: excerpt.into(),
+        };
+        d.threads = vec![
+            note(24, 5, "空文字のときも絞り込みが効いてしまいそうです"),
+            note(58, 4, "ここは既存の関数を使えそうです"),
+        ];
+    });
+    v.push(p);
+
+    let mut p = pr("api-server", 87, "CSVの出力", "csv-export", now);
+    p.ci = Ci::Failed;
+    p.failed_checks = vec![Check {
+        name: "unit-test".into(),
+        url: Some("https://github.com/example/api-server/actions/runs/1".into()),
+    }];
+    p.entered_at = now - 2 * HOUR;
+    edit(&mut p, |d| d.pending = vec![who("ken", now - 3 * HOUR)]);
+    v.push(p);
+
+    let mut p = pr("docs", 33, "はじめ方の書き直し", "getting-started", now);
+    p.draft = true;
+    p.created_at = now - 30 * HOUR;
+    v.push(p);
+
+    let mut p = pr("docs", 31, "手順の更新", "update-steps", now);
+    edit(&mut p, |d| d.pending = vec![who("mika", now - 26 * HOUR)]);
+    v.push(p);
+
+    let mut p = pr("api-server", 90, "通知の再送", "retry-notify", now);
+    edit(&mut p, |d| d.pending = vec![who("ken", now - 4 * HOUR)]);
+    v.push(p);
+
+    let mut p = pr("web-app", 139, "招待フォーム", "invite-form", now);
+    approve(&mut p, "ken", now - 3 * HOUR);
+    v.push(p);
+
+    let mut p = pr("cli-tool", 14, "色の設定", "color-setting", now);
+    approve(&mut p, "mika", now - HOUR);
+    v.push(p);
+
+    let mut p = pr("cli-tool", 12, "設定の読込", "load-config", now);
+    approve(&mut p, "ken", now - 6 * HOUR);
+    merge(&mut p, earlier_today(now, 2 * HOUR));
+    edit(&mut p, |d| {
+        d.followups = vec![Followup {
+            author: "ken".into(),
+            url: "https://github.com/example/cli-tool/pull/12#pullrequestreview-1".into(),
+            excerpt: "LGTMです。エラー文の見直しは別PRで大丈夫です".into(),
+        }]
+    });
+    v.push(p);
+
+    let mut p = pr("docs", 29, "用語の統一", "glossary", now);
+    approve(&mut p, "mika", now - 7 * HOUR);
+    merge(&mut p, earlier_today(now, 3 * HOUR));
+    v.push(p);
+    v
+}
+
+fn file(prs: Vec<Pr>, month_merged: u32, now: Ts, previous: Option<Board>) -> Board {
+    let had_one = previous.is_some();
+    let mut store = Store::new("github.com", previous, &Scope::default());
+    store.set_viewer("you");
+    if had_one {
+        store.prime();
+    }
+    for p in prs {
+        match store.board.prs.iter_mut().find(|o| o.id == p.id) {
+            Some(old) => {
+                *old = Pr {
+                    column: old.column,
+                    reason: old.reason,
+                    moved_at: old.moved_at,
+                    entered_at: old.entered_at,
+                    ..p
+                }
+            }
+            None => store.board.prs.push(p),
+        }
+    }
+    store.board.month_merged = month_merged;
+    store.refile(now);
+    store.board
+}
+
+pub fn board(now: Ts) -> (Board, Pulse) {
+    (
+        file(prs(now), 48, now, None),
+        Pulse {
+            version: FILE_VERSION,
+            fetched_at: now,
+            interval: 5,
+            remaining: Some(4_700),
+            limit: Some(5_000),
+            ..Pulse::default()
+        },
+    )
+}
+
+/// How many different boards `scene` has.
+pub const SCENES: usize = 4;
+
+/// The board after `n` updates: a review is answered, one gets approved, one
+/// is merged. Then it starts over.
+pub fn scene(n: usize, now: Ts, previous: Board) -> Board {
+    let mut v = prs(now);
+    let n = n % SCENES;
+    let mut get = |repo: &str, number: u32, f: &dyn Fn(&mut Pr)| {
+        let id = format!("demo-{repo}-{number}");
+        if let Some(p) = v.iter_mut().find(|p| p.id == id) {
+            f(p);
+        }
+    };
+    if n >= 1 {
+        get("web-app", 142, &|p| {
+            edit(p, |d| {
+                d.blockers.clear();
+                d.threads.clear();
+                d.pending = vec![who("mika", now)];
+            })
+        });
+    }
+    if n >= 2 {
+        get("docs", 31, &|p| approve(p, "mika", now));
+    }
+    if n >= 3 {
+        get("web-app", 139, &|p| merge(p, now));
+    }
+    file(v, if n >= 3 { 49 } else { 48 }, now, Some(previous))
+}

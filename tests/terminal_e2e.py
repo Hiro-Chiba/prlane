@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Runs the real binary in a terminal against a fake GitHub.
+
+    python3 tests/terminal_e2e.py --binary target/debug/prlane
+
+Standard library only. Needs a Unix PTY. Touches no personal settings.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import pty
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+import unicodedata
+
+from fake_github import FakeGithub
+
+LEAVE = b"\x1b[?1049l"
+
+
+class Screen:
+    """One `prlane` in a PTY of its own."""
+
+    def __init__(self, binary, env, *args, size=(30, 120)):
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.execve(binary, [binary, *args], env)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
+        self.raw = b""
+
+    def read(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if select.select([self.fd], [], [], 0.05)[0]:
+                try:
+                    self.raw += os.read(self.fd, 65536)
+                except OSError:
+                    return
+
+    def text(self):
+        """What is on the screen. The board draws only cells that changed, so
+        the output has to be played back to be read."""
+        row, col, cells = 0, 0, {}
+        out = self.raw.decode(errors="replace")
+        for esc, char in re.findall(r"\x1b(\[[0-9;?<>=]*[A-Za-z]|\][^\x07]*\x07|[()].|.)|(.)", out, re.S):
+            if esc.endswith("H") and esc[0] == "[":
+                at = [int(n or 1) for n in (esc[1:-1] + ";").split(";")[:2]]
+                row, col = at[0], at[1] or 1
+            elif esc == "[2J":
+                cells = {}
+            elif char and char >= " ":
+                cells[row, col] = char
+                col += 2 if unicodedata.east_asian_width(char) in "WF" else 1
+        lines = {}
+        for (r, c), char in sorted(cells.items()):
+            line = lines.get(r, "")
+            lines[r] = line + " " * (c - 1 - len(line)) + char
+        return "\n".join(lines[r] for r in sorted(lines))
+
+    def wait(self, what, seconds=12):
+        end = time.time() + seconds
+        while time.time() < end:
+            if what in self.text():
+                return
+            self.read(0.1)
+        raise AssertionError(f"never showed {what!r}:\n{self.text()[-1500:]}")
+
+    def press(self, keys):
+        os.write(self.fd, keys.encode())
+
+    def written(self, seconds):
+        """How many bytes the program writes in that time."""
+        self.read(0.2)
+        before = len(self.raw)
+        self.read(seconds)
+        return len(self.raw) - before
+
+    def ended(self, seconds=5):
+        end = time.time() + seconds
+        while time.time() < end:
+            self.read(0.05)
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                return os.waitstatus_to_exitcode(status)
+        os.kill(self.pid, signal.SIGKILL)
+        raise AssertionError("did not end")
+
+
+class Case:
+    def __init__(self, binary, count=3):
+        self.binary = binary
+        self.github = FakeGithub(count)
+        self.home = tempfile.mkdtemp(prefix="prlane-e2e-")
+        self.env = {"PATH": os.environ["PATH"], "HOME": self.home, "TERM": "xterm-256color",
+                    "LANG": "en_US.UTF-8", "PRLANE_HOME": self.home,
+                    "PRLANE_FAKE_API": self.github.url}
+
+    def open(self, *args, **kw):
+        return Screen(self.binary, self.env, *args, **kw)
+
+    def run(self, *args, env=None):
+        return subprocess.run([self.binary, *args], env=env or self.env, capture_output=True,
+                              text=True, timeout=30)
+
+    def status(self, *args):
+        r = self.run("status", "--json", *args)
+        return r.returncode, json.loads(r.stdout or "null")
+
+
+def board_updates_and_closes_cleanly(c):
+    s = c.open()
+    s.wait("Sample change number 3")
+    s.wait("In review 3")
+    s.wait("Merged this month")
+    c.github.approve(2)
+    changed = time.time()
+    s.wait("approved, CI passed", 8)
+    assert time.time() - changed < 7, "slower than the five-second watch"
+    code, v = c.status("docs#2")
+    assert code == 0 and v["prs"][0]["next"] == "merge", v
+    # A card at rest costs nothing: no output between two checks.
+    s.read(1.5)
+    n = s.written(3)
+    assert n < 400, n
+    s.press("q")
+    assert s.ended() == 0 and LEAVE in s.raw
+
+
+def signals_restore_the_terminal(c):
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        s = c.open()
+        s.wait("Sample change")
+        os.kill(s.pid, sig)
+        assert s.ended() == 0 and LEAVE in s.raw
+
+
+def two_boards_share_one_fetcher(c):
+    first = c.open()
+    first.wait("Sample change number 1")
+    second = c.open()
+    second.wait("Sample change number 1")
+    before = c.github.count()
+    first.read(6)
+    second.read(6)
+    asked = c.github.count() - before
+    assert asked <= 4, f"{asked} queries in 12 seconds"
+    # The survivor takes over, even when the first one is killed.
+    os.kill(first.pid, signal.SIGKILL)
+    os.waitpid(first.pid, 0)
+    c.github.change(1, statusCheckRollup={"state": "FAILURE"})
+    second.wait("CI failed: unit-test")
+    second.press("q")
+    assert second.ended() == 0
+
+
+def offline_keeps_the_last_board(c):
+    s = c.open()
+    s.wait("Sample change number 1")
+    c.github.mode = "broken"
+    s.wait("GitHub error (502)")
+    code, v = c.status()
+    assert len(v["prs"]) == 3 and v["problem"], v
+    c.github.mode = "ok"
+    s.wait("just updated", 25)
+    s.press("q")
+    s.ended()
+
+
+def exclusion_is_saved_and_undone(c):
+    s = c.open()
+    s.wait("In review 3")
+    s.press("lx")
+    s.wait("Press u to undo")
+    config = os.path.join(c.home, "config", "config.json")
+    assert len(json.load(open(config))["exclude"]) == 1
+    s.wait("In review 2")
+    s.press("u")
+    s.wait("again")
+    assert json.load(open(config))["exclude"] == []
+    s.wait("In review 3")
+    s.press("q")
+    s.ended()
+
+
+def status_never_asks_github(c):
+    code, v = c.status()
+    assert code == 4 and v["fresh"] is False
+    assert c.run("status", "--refresh").returncode == 0
+    asked = c.github.count()
+    for _ in range(5):
+        code, v = c.status()
+        assert code == 0 and v["updater_running"] is False
+    assert c.github.count() == asked
+    assert c.status("--max-age", "0")[0] in (0, 3)
+    assert c.status("nothing#99")[0] == 5
+    assert c.run("status", "--column", "bogus").returncode == 2
+    data = os.path.join(c.home, "data")
+    for name in os.listdir(data):
+        path = os.path.join(data, name)
+        assert os.stat(path).st_mode & 0o077 == 0, name
+        assert "fake" not in open(path).read(), "token on disk"
+
+
+def watch_updates_without_a_screen(c):
+    p = subprocess.Popen([c.binary, "watch"], env=c.env, stderr=subprocess.PIPE)
+    try:
+        end = time.time() + 10
+        while c.status()[0] != 0:
+            assert time.time() < end
+            time.sleep(0.2)
+        c.github.comment(3)
+        time.sleep(7)
+        code, v = c.status("--column", "needs_work")
+        assert v["updater_running"] and v["prs"][0]["open_comments"] == 1, v
+    finally:
+        p.terminate()
+        p.wait()
+
+
+def hostile_titles_cannot_drive_the_terminal(c):
+    c.github.add(9, "evil\x1b]0;owned\x07\x1b[2J\u202etxt")
+    s = c.open()
+    s.wait("evil")
+    s.press("q")
+    s.ended()
+    assert b"owned\x07" not in s.raw and "\u202e".encode() not in s.raw
+
+
+def missing_login_says_what_to_do(c):
+    env = {k: v for k, v in c.env.items() if k != "PRLANE_FAKE_API"}
+    bin_dir = os.path.join(c.home, "bin")
+    os.mkdir(bin_dir)
+    env["PATH"] = bin_dir
+    r = c.run("status", "--refresh", env=env)
+    assert "cli.github.com" in r.stderr, r.stderr
+    gh = os.path.join(bin_dir, "gh")
+    with open(gh, "w") as f:
+        f.write("#!/bin/sh\nexit 1\n")
+    os.chmod(gh, 0o755)
+    r = c.run("status", "--refresh", env=env)
+    assert "gh auth login" in r.stderr, r.stderr
+    r = c.run("status", "--refresh", env={**c.env, "PRLANE_FAKE_API": "http://example.com/"})
+    assert "127.0.0.1" in r.stderr, r.stderr
+
+
+def demo_needs_no_network(c):
+    env = {**c.env, "PRLANE_FAKE_API": "http://127.0.0.1:9/"}
+    s = Screen(c.binary, env, "demo")
+    s.wait("@you")
+    assert s.written(4.5) > 2_000, "nothing moved"
+    s.press("q")
+    assert s.ended() == 0
+    assert not os.path.exists(os.path.join(c.home, "data", "board.json"))
+
+
+CASES = [
+    board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
+    offline_keeps_the_last_board, exclusion_is_saved_and_undone, status_never_asks_github,
+    watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
+    missing_login_says_what_to_do, demo_needs_no_network,
+]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--binary", required=True)
+    parser.add_argument("--only")
+    args = parser.parse_args()
+    binary = os.path.abspath(args.binary)
+    cases = [c for c in CASES if not args.only or args.only in c.__name__]
+    # Each case has its own server, home and terminal, so they run side by side.
+    children = {}
+    for case in cases:
+        pid = os.fork()
+        if pid == 0:
+            try:
+                case(Case(binary))
+            except BaseException as e:
+                print(f"{case.__name__}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                os._exit(1)
+            os._exit(0)
+        children[pid] = case.__name__
+    failed = 0
+    while children:
+        pid, status = os.wait()
+        ok = status == 0
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {children.pop(pid)}", flush=True)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

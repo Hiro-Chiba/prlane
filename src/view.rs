@@ -1,0 +1,124 @@
+//! Which cards go where, and in what order. Shared by the screen and `status`.
+//!
+//! Hiding cards by repository, label or text would be added here. It never
+//! touches what is fetched.
+
+use crate::classify::{Column, PrState, Reason};
+use crate::files::Local;
+use crate::model::{Board, Pr};
+use crate::text::{Ts, day_start};
+
+/// Positions in `board.prs`, by column.
+pub type Columns = [Vec<usize>; 4];
+
+pub fn columns(board: &Board, local: &Local, now: Ts) -> Columns {
+    let mut out = Columns::default();
+    for (i, pr) in board.prs.iter().enumerate() {
+        if let Some(c) = pr.column
+            && (c != Column::Merged || merged_today(pr, now) || open_followups(pr, local) > 0)
+        {
+            out[c.index()].push(i);
+        }
+    }
+    for (c, v) in Column::ALL.into_iter().zip(&mut out) {
+        v.sort_by_key(|&i| {
+            let pr = &board.prs[i];
+            let group = match c {
+                // Drafts and parked cards never push down what needs an answer.
+                Column::NeedsWork if pr.reason == Some(Reason::Draft) => 2,
+                Column::Merged => u8::from(!merged_today(pr, now)),
+                _ => u8::from(hold(pr, local).is_some()),
+            };
+            // Longest wait first. Merged ones are news, so newest first.
+            let age = if c == Column::Merged {
+                -pr.since
+            } else {
+                pr.since
+            };
+            (group, age, pr.repo.clone(), pr.number)
+        });
+    }
+    out
+}
+
+pub fn merged_today(pr: &Pr, now: Ts) -> bool {
+    pr.state == PrState::Merged && pr.merged_at.is_some_and(|at| at >= day_start(now))
+}
+
+/// Why this pull request is parked, if it is. Empty when no reason was given.
+pub fn hold<'a>(pr: &'a Pr, local: &'a Local) -> Option<&'a str> {
+    if pr.state != PrState::Open {
+        return None;
+    }
+    local
+        .holds
+        .get(&pr.id)
+        .map(|h| h.reason.as_str())
+        .or_else(|| pr.detail.as_ref()?.hold_label.as_deref())
+}
+
+/// Follow-ups that nobody has marked as dealt with.
+pub fn open_followups(pr: &Pr, local: &Local) -> usize {
+    let n = pr.detail.as_ref().map_or(0, |d| d.followups.len());
+    match local.done.get(&pr.id) {
+        Some(d) if d.count >= n => 0,
+        _ => n,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+    use crate::files::{Done, Hold};
+
+    #[test]
+    fn longest_wait_comes_first_and_drafts_last() {
+        let now = crate::text::now();
+        let (board, _) = demo::board(now);
+        let cols = columns(&board, &Local::default(), now);
+        let mine: Vec<_> = cols[0].iter().map(|&i| &board.prs[i]).collect();
+        assert!(mine.len() >= 3);
+        let (drafts, rest): (Vec<_>, Vec<_>) =
+            mine.iter().partition(|p| p.reason == Some(Reason::Draft));
+        assert!(!drafts.is_empty());
+        assert_eq!(mine.last().unwrap().reason, Some(Reason::Draft));
+        assert!(
+            rest.windows(2)
+                .all(|w: &[&&crate::model::Pr]| w[0].since <= w[1].since)
+        );
+    }
+
+    #[test]
+    fn parked_cards_sink_and_finished_followups_leave() {
+        let now = crate::text::now();
+        let (board, _) = demo::board(now);
+        let mut local = Local::default();
+        let cols = columns(&board, &local, now);
+        let first = &board.prs[cols[2][0]];
+        assert!(cols[2].len() >= 2);
+        local.holds.insert(
+            first.id.clone(),
+            Hold {
+                reason: "release".into(),
+                at: now,
+            },
+        );
+        let after = columns(&board, &local, now);
+        assert_eq!(board.prs[*after[2].last().unwrap()].id, first.id);
+        assert_eq!(hold(first, &local), Some("release"));
+
+        let pr = board
+            .prs
+            .iter()
+            .find(|p| p.column == Some(Column::Merged) && open_followups(p, &local) > 0)
+            .unwrap();
+        let mut done = Done { count: 1, at: now };
+        local.done.insert(pr.id.clone(), done.clone());
+        assert_eq!(open_followups(pr, &local), 0);
+        // A new follow-up brings it back.
+        done.count = 0;
+        local.done.insert(pr.id.clone(), done);
+        assert_eq!(open_followups(pr, &local), 1);
+    }
+}

@@ -1,0 +1,309 @@
+//! Saved settings. `Scope` says which pull requests to fetch, `Rules` says how
+//! to read them, and the rest is about display.
+
+use crate::files;
+use crate::ui_labels::{self, Labels};
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::Path;
+
+/// Never faster than this, out of respect for GitHub's limits.
+pub const MIN_WATCH_SECS: u32 = 5;
+pub const MIN_LIST_SECS: u32 = 15;
+const MAX_SECS: u32 = 3_600;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Host name, for GitHub Enterprise.
+    pub host: Option<String>,
+    /// Seconds between checks of the open pull requests.
+    pub watch_seconds: u32,
+    /// Seconds between searches for new ones.
+    pub list_seconds: u32,
+    /// Repositories to leave out, as `owner/name`.
+    pub exclude: Vec<String>,
+    /// Slide cards to their new place when the board changes.
+    pub animation: bool,
+    /// Drop the lines between cards.
+    pub compact: bool,
+    /// Draw with ASCII only.
+    pub ascii: bool,
+    /// Language code from `ui_labels`. Follows the locale when absent.
+    pub lang: Option<String>,
+    /// Count line comments left by bots as yours to answer.
+    pub count_bots: bool,
+    /// Labels that put a pull request on hold.
+    pub hold_labels: Vec<String>,
+    /// Phrases that mark a review comment as work for another pull request.
+    pub followup_phrases: Vec<String>,
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| (*s).to_owned()).collect()
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            host: None,
+            watch_seconds: MIN_WATCH_SECS,
+            list_seconds: 30,
+            exclude: Vec::new(),
+            animation: true,
+            compact: false,
+            ascii: false,
+            lang: None,
+            count_bots: true,
+            hold_labels: strings(&["hold", "on hold", "do not merge", "blocked", "保留"]),
+            followup_phrases: strings(&[
+                "別PR",
+                "別のPR",
+                "別プルリク",
+                "別のプルリク",
+                "separate PR",
+                "follow-up PR",
+                "followup PR",
+            ]),
+        }
+    }
+}
+
+/// Which pull requests to ask GitHub for. Widening the search (review
+/// requests, other people) belongs here; narrowing what is shown belongs in
+/// `view`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scope {
+    pub exclude: Vec<String>,
+}
+
+impl Scope {
+    pub fn includes(&self, repo: &str) -> bool {
+        !self.exclude.iter().any(|r| r.eq_ignore_ascii_case(repo))
+    }
+}
+
+/// How to read what GitHub returned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rules {
+    pub count_bots: bool,
+    pub hold_labels: Vec<String>,
+    pub followup_phrases: Vec<String>,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Config::default().rules()
+    }
+}
+
+#[derive(Debug)]
+pub enum ConfigError {
+    Io(io::Error),
+    Syntax {
+        path: String,
+        why: String,
+    },
+    Range {
+        name: &'static str,
+        min: u32,
+        max: u32,
+    },
+    Repo(String),
+    Host(String),
+    Lang(String),
+}
+
+impl From<io::Error> for ConfigError {
+    fn from(e: io::Error) -> Self {
+        ConfigError::Io(e)
+    }
+}
+
+impl ConfigError {
+    pub fn message(&self, l: &Labels) -> String {
+        match self {
+            ConfigError::Io(e) => (l.cannot_save)(&e.to_string()),
+            ConfigError::Syntax { path, why } => (l.config_syntax)(path, why),
+            ConfigError::Range { name, min, max } => (l.config_range)(name, *min, *max),
+            ConfigError::Repo(r) => (l.config_repo)(r),
+            ConfigError::Host(h) => (l.config_host)(h),
+            ConfigError::Lang(c) => (l.config_lang)(c),
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, ConfigError>;
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Config> {
+        match std::fs::read_to_string(path) {
+            Ok(t) => Config::parse(&t).map_err(|e| match e {
+                ConfigError::Syntax { why, .. } => ConfigError::Syntax {
+                    path: path.display().to_string(),
+                    why,
+                },
+                other => other,
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
+            Err(e) => Err(ConfigError::Syntax {
+                path: path.display().to_string(),
+                why: e.to_string(),
+            }),
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Config> {
+        let c: Config = serde_json::from_str(text).map_err(|e| ConfigError::Syntax {
+            path: String::new(),
+            why: e.to_string(),
+        })?;
+        c.validate()?;
+        Ok(c)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        self.validate()?;
+        let mut json = serde_json::to_string_pretty(self).map_err(io::Error::from)?;
+        json.push('\n');
+        // A dotfiles symlink keeps pointing at its target.
+        let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        Ok(files::write_atomically(&target, json.as_bytes())?)
+    }
+
+    fn validate(&self) -> Result<()> {
+        for (name, value, min) in [
+            ("watch_seconds", self.watch_seconds, MIN_WATCH_SECS),
+            ("list_seconds", self.list_seconds, MIN_LIST_SECS),
+        ] {
+            if !(min..=MAX_SECS).contains(&value) {
+                return Err(ConfigError::Range {
+                    name,
+                    min,
+                    max: MAX_SECS,
+                });
+            }
+        }
+        if let Some(bad) = self.exclude.iter().find(|r| !valid_repo(r)) {
+            return Err(ConfigError::Repo(bad.clone()));
+        }
+        if let Some(h) = self.host.as_ref().filter(|h| !valid_host(h)) {
+            return Err(ConfigError::Host(h.clone()));
+        }
+        if let Some(c) = self
+            .lang
+            .as_ref()
+            .filter(|c| !ui_labels::codes().contains(&c.as_str()))
+        {
+            return Err(ConfigError::Lang(c.clone()));
+        }
+        Ok(())
+    }
+
+    pub fn labels(&self) -> &'static Labels {
+        ui_labels::choose(self.lang.as_deref())
+    }
+
+    pub fn host(&self) -> Result<String> {
+        let h = std::env::var("GH_HOST")
+            .ok()
+            .filter(|h| !h.is_empty())
+            .or_else(|| self.host.clone())
+            .unwrap_or_else(|| "github.com".into())
+            .to_lowercase();
+        if valid_host(&h) {
+            Ok(h)
+        } else {
+            Err(ConfigError::Host(h))
+        }
+    }
+
+    pub fn exclude(&mut self, repo: &str) {
+        if self.scope().includes(repo) {
+            self.exclude.push(repo.to_owned());
+            self.exclude.sort_by_key(|r| r.to_lowercase());
+        }
+    }
+
+    pub fn include(&mut self, repo: &str) {
+        self.exclude.retain(|r| !r.eq_ignore_ascii_case(repo));
+    }
+
+    pub fn scope(&self) -> Scope {
+        Scope {
+            exclude: self.exclude.clone(),
+        }
+    }
+
+    pub fn rules(&self) -> Rules {
+        Rules {
+            count_bots: self.count_bots,
+            hold_labels: self.hold_labels.clone(),
+            followup_phrases: self.followup_phrases.clone(),
+        }
+    }
+}
+
+/// Accepts `owner/name` only. The value ends up inside a search query, so
+/// anything that could change the query is refused.
+pub fn valid_repo(s: &str) -> bool {
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    s.split_once('/').is_some_and(|(o, n)| ok(o) && ok(n))
+}
+
+fn valid_host(h: &str) -> bool {
+    !h.is_empty()
+        && !h.starts_with(['-', '.'])
+        && h.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-.:".contains(c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_object_means_defaults() {
+        assert_eq!(Config::parse("{}").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn mistakes_are_reported_not_ignored() {
+        for bad in [
+            r#"{"watch_seconds": 1}"#,
+            r#"{"list_seconds": 5}"#,
+            r#"{"wach_seconds": 10}"#,
+            r#"{"exclude": ["justname"]}"#,
+            r#"{"exclude": ["a/b is:closed"]}"#,
+            r#"{"host": "https://github.com/"}"#,
+            r#"{"lang": "xx"}"#,
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn exclude_and_include_ignore_case() {
+        let mut c = Config::default();
+        c.exclude("Example/Old");
+        c.exclude("example/old");
+        assert_eq!(c.exclude, ["Example/Old"]);
+        assert!(!c.scope().includes("example/OLD"));
+        c.include("example/old");
+        assert!(c.scope().includes("example/old"));
+    }
+
+    #[test]
+    fn survives_a_round_trip() {
+        let mut c = Config::default();
+        c.exclude("example/old");
+        assert_eq!(
+            Config::parse(&serde_json::to_string(&c).unwrap()).unwrap(),
+            c
+        );
+    }
+}
