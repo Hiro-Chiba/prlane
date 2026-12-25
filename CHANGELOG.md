@@ -4,14 +4,6 @@ Notable changes to prlane are recorded here.
 
 ## [Unreleased]
 
-### Fixed
-
-- `Ctrl+Z` and `fg` bring the board back instead of ending it with an error.
-- Settings, holds, and finished follow-ups changed in one window show in the others, and a board no longer overwrites settings changed elsewhere.
-- A lasting notice no longer hides the names of the lanes in small windows.
-- Scrolling past the end of the details no longer has to be undone key by key.
-- After a failed write, the saved board is written again before it counts as fresh.
-
 ## [0.1.0] - 2026-12-26
 
 First release.
