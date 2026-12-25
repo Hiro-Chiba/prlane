@@ -63,7 +63,7 @@ The watch asks for no nested list, so watching everything costs the same as watc
 
 A list takes the place of a watch, so there are 720 checks an hour.
 
-The details also bring the full texts of the conversation. They come from lists that were opened anyway, so they cost no points, only a larger answer. Read are the last 30 threads (100 when there are more) with their last 20 comments, the last 50 reviews, and the last 30 comments below. What is older is counted, and `status` says so.
+The details also bring the full texts of the conversation. They come from lists that were opened anyway, so they cost no points, only a larger answer. Read are the last 30 threads (100 when there are more) with their last 20 comments, the last 50 reviews, and the last 30 comments below. What is older is counted, and the details and `status` say so.
 
 - Queries go out one at a time, as GitHub asks. The pause is at least three times as long as the last answers took.
 - When the points left would not last until the reset, all intervals stretch by the same factor. A tenth of the limit is left to other tools.
@@ -78,7 +78,7 @@ REST with conditional requests would not use the main limit, but needs several r
 The fetcher holds a file lock. The system releases it when the process ends in any way, and the next `prlane` takes over within half a second. Others read the files.
 
 - `board.json` is replaced only when the board changed.
-- `talks/` has one file for each pull request on the board, with its description and the whole conversation. It is about ten times as large as the board and seldom needed, so it stays out of memory. It is read when someone asks `status` for that pull request, and deleted when the pull request leaves the board.
+- `talks/` has one file for each pull request on the board, with its description and the whole conversation. It is about ten times as large as the board and seldom needed, so it stays out of memory. It is read when someone opens the details or asks `status` for that pull request, and deleted when the pull request leaves the board.
 - `pulse.json` is small and replaced after every check. It says how fresh the board is.
 - `local.json` holds what was noted here: holds and finished follow-ups.
 

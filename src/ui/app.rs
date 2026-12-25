@@ -141,9 +141,9 @@ pub struct App {
     /// The next layout may slide cards, because the data changed.
     pub slide: bool,
     last_excluded: Option<String>,
-    /// The conversation of the open details, and which state of the pull
-    /// request it belongs to. `None` inside when there is none to read.
-    pub talk: Option<(String, Ts, Option<Talk>)>,
+    /// The conversation of the open details, by id. `None` inside when there is
+    /// none to read.
+    pub talk: Option<(String, Option<Talk>)>,
     /// Where each comment begins in the details, and how many lines fit.
     pub anchors: Vec<usize>,
     pub page: usize,
@@ -181,6 +181,8 @@ impl App {
 
     pub fn set_board(&mut self, b: Arc<Board>, now: Ts) {
         self.board = b;
+        // The conversation may have gone on.
+        self.talk = None;
         self.arrange(now);
         self.slide = self.cfg.animation;
         if let Mode::Detail { id, .. } = &self.mode
@@ -219,9 +221,8 @@ impl App {
             return;
         };
         let Some(pr) = self.find(id) else { return };
-        let known = self.talk.as_ref();
-        if known.is_none_or(|(id, at, _)| (id, *at) != (&pr.id, pr.detail_at)) {
-            self.talk = Some((pr.id.clone(), pr.detail_at, read(pr)));
+        if self.talk.as_ref().is_none_or(|(id, _)| *id != pr.id) {
+            self.talk = Some((pr.id.clone(), read(pr)));
         }
     }
 

@@ -977,8 +977,8 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
         ));
     };
     let mut anchors = Vec::new();
-    let whole = app.talk.as_ref().filter(|(id, ..)| *id == pr.id);
-    let whole = whole.and_then(|(.., t)| t.as_ref());
+    let whole = app.talk.as_ref().filter(|(id, _)| *id == pr.id);
+    let whole = whole.and_then(|(_, t)| t.as_ref());
     let (open, rest) = whole.map(|t| t.split()).unwrap_or_default();
     // A thread as it went, one below the other. The place and what became of
     // it stand behind the first name.

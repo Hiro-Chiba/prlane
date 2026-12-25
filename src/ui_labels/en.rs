@@ -163,10 +163,15 @@ pub const LABELS: Labels = Labels {
     talk_resolved: "resolved",
     talk_not_counted: "bot, not counted",
     talk_comment: "comment",
-    text_cut: |n| format!("{} more on GitHub", plural(n, "character", "characters")),
+    text_cut: |n| {
+        format!(
+            "{} more only on GitHub",
+            plural(n, "character", "characters")
+        )
+    },
     on_github: |n| {
         format!(
-            "{} more on GitHub",
+            "{} only on GitHub",
             plural(n, "older comment", "older comments")
         )
     },
