@@ -6,7 +6,7 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [0.1.1] - 2026-12-26
 
-prlane 0.1.1 lets coding agents work on review comments from the local copy, makes the details of a pull request easier to read, and moves more smoothly. It also closes several low severity issues from a security review. The first start fetches the board once more, because the saved files have a new format. Close every window of 0.1.0 before you start it.
+prlane 0.1.1 can limit the board to your organizations, shows whole conversations in the details, lets coding agents work on review comments from the local copy, and moves more smoothly. It also closes several low severity issues from a security review. The first start fetches the board once more, because the saved files have a new format. Close every window of 0.1.0 before you start it.
 
 ### Security
 
@@ -17,6 +17,7 @@ prlane 0.1.1 lets coding agents work on review comments from the local copy, mak
 
 ### Added
 
+- `a`, or a click on "all repositories", limits the board and the monthly count to repositories of organizations you belong to, and brings everything back. `prlane config --organizations-only on` does the same.
 - The details show every comment in full, and below them what was answered, resolved, or only said. `n` and `N` go from comment to comment, and `Space`, `b`, `g`, and `G` scroll further.
 - `prlane status --json REPO#NUMBER` gives everything needed to work on a pull request, namely the description, every open comment in full with its thread and code, and links to failed checks. `--history` adds what was answered or resolved. The list now has the address of each pull request.
 - `prlane skill` prints a skill that teaches coding agents to look here before they ask GitHub.

@@ -37,6 +37,7 @@ impl Store {
     pub fn set_viewer(&mut self, login: &str) {
         if self.board.viewer != login {
             self.board.prs.clear();
+            self.board.organizations = None;
             self.board.viewer = login.to_owned();
         }
     }

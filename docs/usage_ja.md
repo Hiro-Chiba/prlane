@@ -44,6 +44,8 @@ Rustを使わない場合は、[お使いの環境のファイル](https://githu
 
 **後続対応。** レビューや未解決のスレッドに「別PR」などの言葉があると、カードに出ます。文字を探しているだけなので、別の言い回しは見落とし、依頼でない文に当たることもあります。詳細で本文を確かめ、対応が済んだら、そのまま詳細かボードで`d`を押します。
 
+**所属組織のみ。** `a`を押すと、GitHubで所属している組織のリポジトリだけを表示し、もう一度押すとすべてに戻ります。どちらの表示かは右上に出て、今月のマージ数も表示に合わせて変わります。選んだ表示は保存されます。どの組織にも所属していなければ、すべて表示したままになります。所属組織をGitHubに問い合わせるのは、この表示のあいだだけで、1時間に1回と、`r`を押したときです。自分で用意したトークンを使う場合は`read:org`の権限が必要です。`gh auth login`でログインしていれば、最初から含まれています。
+
 **保留。** `p`を押すと、理由を添えて保留にできます。メモは手元だけに残ります。`hold`、`on hold`、`do not merge`、`blocked`、`保留`のラベルでも同じ扱いになります。
 
 | キー | 操作 |
@@ -56,6 +58,7 @@ Rustを使わない場合は、[お使いの環境のファイル](https://githu
 | `o` / 題名をクリック | ブラウザで開く |
 | `p` | 保留にする・解除する |
 | `d` | 後続対応を完了にする・取り消す |
+| `a` / 「全リポジトリ」をクリック | 所属組織のみ・すべての表示を切り替える |
 | `x` | このリポジトリを除外する |
 | `u` | 直前の除外を元に戻す |
 | `e` | 除外するリポジトリを選ぶ |
@@ -151,6 +154,7 @@ prlane skill > ~/.claude/skills/prlane/SKILL.md
 ```bash
 prlane config --exclude owner/name --exclude owner/other
 prlane config --include owner/name
+prlane config --organizations-only on
 prlane config --animation off
 prlane config --density compact   # auto、compact、roomy
 prlane config --mouse off

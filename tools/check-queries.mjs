@@ -21,6 +21,7 @@ const queries = JSON.parse(readFileSync(0, "utf8"));
 const samples = process.argv[2];
 
 const variables = {
+  organizations: {},
   list: { open: "is:pr", merged: "is:pr", month: "is:pr", first: 50 },
   page: { q: "is:pr", first: 50, after: "x" },
   watch: { ids: Array(100).fill("x") },

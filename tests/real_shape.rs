@@ -12,6 +12,8 @@ fn answers_with_the_real_shape() {
     let open = |name: &str| std::fs::File::open(dir.join(format!("{name}.json"))).unwrap();
     let ok = client::Limits::default();
 
+    let mine = client::read_reply::<OrganizationsData>(200, &ok, open("organizations")).unwrap();
+    assert!(!mine.data.viewer.organizations.nodes.is_empty());
     let list = client::read_reply::<ListData>(200, &ok, open("list")).unwrap();
     assert!(!list.data.open.nodes.is_empty());
     let page = client::read_reply::<PageData>(200, &ok, open("page")).unwrap();

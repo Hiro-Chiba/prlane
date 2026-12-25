@@ -56,6 +56,7 @@ GitHub allows [5,000 points an hour for each user](https://docs.github.com/en/gr
 | --- | --- | --- |
 | Watch | Every 5 seconds, all open pull requests, 100 at a time | 1 |
 | List | Every 30 seconds: open ones, today's merges, the monthly count | 1, plus 1 for each further page of 50 |
+| Organizations | Once an hour, only while the board is limited to them | 1 |
 | Details | When something changed, 10 at a time | 4 |
 | Checks | When CI fails, 20 at a time | 1 |
 
