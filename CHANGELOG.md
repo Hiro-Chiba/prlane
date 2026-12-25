@@ -21,6 +21,10 @@ Notable changes to prlane are recorded here.
 
 ### Fixed
 
+- `Ctrl+Z` and `fg` bring the board back instead of ending it with an error.
+- Settings, holds, and finished follow-ups changed in one window show in the others, and a board no longer overwrites settings changed elsewhere.
+- A lasting notice no longer hides the names of the lanes in small windows.
+- After a failed write, such as on a full disk, the saved board is written again before it counts as fresh.
 - Scrolling past the end of the details no longer has to be taken back.
 - The details no longer count hidden lines as if they were comments.
 - The repository of a card that just moved is easier to read.
