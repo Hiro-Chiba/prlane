@@ -74,7 +74,7 @@ prlane config --lang en              # 英語で表示する
 
 ## Contributing
 
-機能追加のアイデア、挙動の改善、不具合の報告・修正を歓迎しています。[Issue](https://github.com/Hiro-Chiba/prlane/issues)や[Pull Request](https://github.com/Hiro-Chiba/prlane/pulls)でお気軽にご提案ください。開発時は[テスト手順](docs/testing.md)をご覧ください。
+機能追加のアイデア、挙動の改善、不具合の報告・修正を歓迎しています。[Issue](https://github.com/Hiro-Chiba/prlane/issues)や[Pull Request](https://github.com/Hiro-Chiba/prlane/pulls)でお気軽にご提案ください。開発時は[CONTRIBUTING.md](CONTRIBUTING.md)（英語）をご覧ください。
 
 <details>
 <summary>詳しく見る</summary>

@@ -15,7 +15,7 @@ No test talks to GitHub or touches personal settings.
 - **Rules.** `src/classify.rs` tries all 245,760 combinations of facts and checks what must always hold: every open or merged pull request has exactly one lane, "Ready to merge" is never said too early, and in review there is always someone or something to wait for.
 - **Fetching.** `src/engine.rs` runs against a simulated GitHub and covers paging, failures, rate limits, expired logins, and the points used in an hour.
 - **Screen.** Drawing is checked at many sizes, in every language, with and without ASCII.
-- **Terminal.** `tests/terminal_e2e.py` runs the real binary in a PTY against `tests/fake_github.py`. It covers live updates, two windows sharing one fetcher, a killed fetcher, a broken connection, exclusions, `status`, `watch`, hostile titles, missing logins, and the restored terminal. It uses only the Python standard library and needs Unix.
+- **Terminal.** `tests/terminal_e2e.py` runs the real binary in a PTY against `tests/fake_github.py`. It covers live updates, two windows sharing one fetcher, a killed fetcher, a broken connection, exclusions, `status`, `watch`, hostile titles, missing logins, clicks, windows that change their size, a rainbow that rests in the background, and the restored terminal. It uses only the Python standard library and needs Unix.
 
 ## Queries
 
@@ -43,11 +43,12 @@ Measured on December 26, 2026, on x86-64 Linux with 4 cores, against the fake Gi
 
 | Open pull requests | Memory | Processor | Points an hour |
 | --- | --- | --- | --- |
-| 10 | 6.1 MB | 0.02% | 716 |
-| 60 | 6.2 MB | 0.02% | 716 |
-| 90, each with 20 open comments of 2,900 characters | 8.7 MB | 0.07% | 1,074 |
+| 10 | 6.0 MB | 0.03% | 714 |
+| 60 | 6.1 MB | 0.03% | 715 |
+| 60, with the rainbow from 500 merges | 6.2 MB | 0.46% | 713 |
+| 90, each with 20 open comments of 2,900 characters | 8.6 MB | 0.13% | 1,192 |
 
-At rest, the board wrote about 330 bytes to the terminal in 40 seconds. With a card sliding every few seconds, it used 0.6% of a core. `status --json` with 60 open pull requests took 2.5 ms and printed 12 KB.
+At rest, the board wrote about 250 bytes to the terminal in 30 seconds, and 58 KB with the rainbow. The demo, with a card sliding every few seconds and all colors, used 0.8% of a core. `status --json` with 60 open pull requests took 2.8 ms and printed 12 KB.
 
 The points come from 40 seconds and leave out the ten-minute second look. The simulated hour in `src/engine.rs`, which includes it, gives 984 points for 60 open pull requests and 1,340 when 10 of them have open comments.
 

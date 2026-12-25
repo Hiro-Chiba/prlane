@@ -74,7 +74,7 @@ prlane config --lang ja              # Japanese
 
 ## Contributing
 
-Feature ideas, behavior improvements, and bug fixes are welcome! Open an [issue](https://github.com/Hiro-Chiba/prlane/issues) or send a [pull request](https://github.com/Hiro-Chiba/prlane/pulls). See [testing](docs/testing.md) to get started.
+Feature ideas, behavior improvements, and bug fixes are welcome! Open an [issue](https://github.com/Hiro-Chiba/prlane/issues) or send a [pull request](https://github.com/Hiro-Chiba/prlane/pulls). See the [contributing guide](CONTRIBUTING.md) to get started.
 
 <details>
 <summary>More</summary>

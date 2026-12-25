@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(now(Some("ja_JP.UTF-8")), "今");
         assert_eq!(now(Some("ja")), "今");
         assert_eq!(now(Some("en_US.UTF-8")), "now");
-        assert_eq!(now(Some("fr_FR.UTF-8")), "now");
+        assert_eq!(now(Some("xx_XX.UTF-8")), "now");
         assert_eq!(now(Some("C")), "now");
         assert_eq!(now(None), "now");
     }

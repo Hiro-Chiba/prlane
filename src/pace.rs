@@ -164,7 +164,7 @@ mod tests {
                 now += 1;
             }
             let left = p.quota.unwrap().remaining;
-            assert!(left >= 480, "開始 {start} 残り {left}");
+            assert!(left >= 480, "from {start}, {left} left");
         }
     }
 

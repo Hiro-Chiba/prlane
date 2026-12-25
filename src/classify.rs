@@ -306,7 +306,7 @@ mod tests {
     }
 
     fn got(f: Facts) -> (Column, Reason) {
-        let v = classify(&f).expect("列がある");
+        let v = classify(&f).expect("has a lane");
         (v.column, v.reason)
     }
 
@@ -368,7 +368,7 @@ mod tests {
                 f.state == PrState::Merged,
                 "{f:?}"
             );
-            assert!(!v.also.contains(&v.reason), "理由の重複 {f:?} {v:?}");
+            assert!(!v.also.contains(&v.reason), "said twice {f:?} {v:?}");
             if f.state != PrState::Open {
                 continue;
             }

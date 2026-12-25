@@ -1,0 +1,35 @@
+name: Bug report
+description: Something does not work as described
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Please write in English, and leave out the names of private repositories.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: And what did you expect instead? A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it
+      description: Does it also happen with `prlane demo`?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `prlane --version`
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: System and terminal
+      placeholder: macOS 26, iTerm2, 120 by 30 cells
+    validations:
+      required: true

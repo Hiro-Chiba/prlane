@@ -228,7 +228,7 @@ pub mod tests {
 
     pub fn light(n: u32, edit: impl FnOnce(&mut serde_json::Value)) -> Light {
         let mut v = json!({
-            "id": format!("PR_{n}"), "number": n, "title": "題名", "url": format!("https://github.com/example/web/pull/{n}"),
+            "id": format!("PR_{n}"), "number": n, "title": "Title", "url": format!("https://github.com/example/web/pull/{n}"),
             "state": "OPEN", "isDraft": false, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-02T00:00:00Z",
             "mergedAt": null, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED",
             "headRefOid": "h1", "headRefName": format!("feat-{n}"), "baseRefName": "main", "isInMergeQueue": false,
