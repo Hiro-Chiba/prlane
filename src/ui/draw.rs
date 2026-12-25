@@ -188,8 +188,10 @@ impl Pen<'_> {
 struct Plan {
     lanes: Vec<(usize, Rect)>,
     big: bool,
-    /// The row for a notice, or for the names of the lanes when only one fits.
+    /// The row for a notice.
     notice: u16,
+    /// The row for the names of the lanes, when only one of them fits.
+    tabs: Option<u16>,
 }
 
 /// Fits the board to the window. `notice` is whether there is something to say
@@ -205,7 +207,11 @@ fn plan(area: Rect, col: usize, notice: bool) -> Plan {
     let single = !two && !four;
     let big = h >= BIG_NUMBER_HEIGHT && w >= TWO_ACROSS;
     let top = if big { 4 } else { 1 };
-    let extra = u16::from(big || single || notice);
+    let extra = if single {
+        1 + u16::from(notice)
+    } else {
+        u16::from(big || notice)
+    };
     let body = Rect {
         x: area.x,
         y: area.y + top + extra,
@@ -238,6 +244,7 @@ fn plan(area: Rect, col: usize, notice: bool) -> Plan {
         lanes,
         big,
         notice: area.y + top,
+        tabs: single.then(|| body.y - 1),
     }
 }
 
@@ -376,8 +383,9 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
             Tone::Yellow
         };
         p.put(area.x, plan.notice, s, area.width, t.fg(tone));
-    } else if plan.lanes.len() == 1 {
-        tabs(p, app, area, plan.notice, now);
+    }
+    if let Some(y) = plan.tabs {
+        tabs(p, app, area, y, now);
     }
 }
 
@@ -792,6 +800,10 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
         }
         _ => return,
     };
+    // Going past the end does not count, or the way back would be as long.
+    if let Mode::Detail { top: scroll, .. } = &mut app.mode {
+        *scroll = top;
+    }
     p.frame(r, &title, t.fg(tone), true, 0);
     let rows: usize = r.height.saturating_sub(2).into();
     let mut hits = Vec::new();
@@ -1043,6 +1055,17 @@ mod tests {
         ] {
             assert_eq!(lanes(w, h), want, "{w}x{h}");
         }
+        // One cell before and after each turn.
+        for (w, h, want) in [
+            (43, 40, 1),
+            (44, 40, 4),
+            (60, 29, 1),
+            (60, 30, 4),
+            (78, 24, 1),
+            (79, 24, 4),
+        ] {
+            assert_eq!(lanes(w, h), want, "{w}x{h}");
+        }
         let rows = |w, h| {
             let mut y: Vec<u16> = plan(Rect::new(0, 0, w, h), 0, false)
                 .lanes
@@ -1055,6 +1078,15 @@ mod tests {
         assert_eq!(
             [rows(80, 24), rows(82, 40), rows(60, 34), rows(120, 60)],
             [1, 2, 2, 1]
+        );
+        assert_eq!(
+            [rows(99, 35), rows(99, 36), rows(100, 36), rows(79, 36)],
+            [1, 2, 1, 2]
+        );
+        let big = |w, h| plan(Rect::new(0, 0, w, h), 0, false).big;
+        assert_eq!(
+            [big(43, 22), big(44, 22), big(44, 21)],
+            [false, true, false]
         );
     }
 
@@ -1222,7 +1254,9 @@ mod tests {
     #[test]
     fn too_small_says_so() {
         let now = text::now();
-        for (w, h) in [(23, 20), (80, 8)] {
+        let smallest = shot(&mut app(now), MIN_WIDTH, MIN_HEIGHT, now, 0).join("");
+        assert!(smallest.contains("#142"), "{smallest}");
+        for (w, h) in [(MIN_WIDTH - 1, 20), (80, MIN_HEIGHT - 1)] {
             let s = shot(&mut app(now), w, h, now, 0).join("");
             assert!(!s.contains("#142"), "{s}");
             assert!(
@@ -1402,6 +1436,43 @@ mod tests {
         assert!(!s.contains("#142"), "{s}");
     }
 
+    /// The first and the last card hold, and arrows show only what is hidden.
+    #[test]
+    fn a_lane_ends_at_both_ends() {
+        let now = text::now();
+        let mut a = long_lane(now);
+        let press = |c, s: &mut App| {
+            s.key(KeyEvent::from(KeyCode::Char(c)), now);
+            shot(s, 120, 30, now, 0).join("\n")
+        };
+        shot(&mut a, 120, 30, now, 0);
+        let first = a.chosen[0].clone();
+        let s = press('k', &mut a);
+        assert_eq!((a.scroll[0], &a.chosen[0]), (0, &first));
+        assert!(!s.contains('↑'), "{s}");
+        press('G', &mut a);
+        let (end, last) = (a.scroll[0], a.chosen[0].clone());
+        let s = press('j', &mut a);
+        assert_eq!((a.scroll[0], &a.chosen[0]), (end, &last));
+        assert!(!s.contains('↓'), "{s}");
+
+        // As many cards as fit, and one more.
+        let room = a.room[0];
+        for extra in 0..2 {
+            let mut b = (*a.board).clone();
+            b.prs
+                .retain(|p| a.cols[0].iter().any(|&i| a.board.prs[i].id == p.id));
+            b.prs.truncate(room + extra);
+            let mut few = app(now);
+            few.set_board(Arc::new(b), now);
+            few.slide = false;
+            let s = shot(&mut few, 120, 30, now, 0).join("\n");
+            assert_eq!(few.cols[0].len(), room + extra);
+            assert_eq!(s.contains("↓1件"), extra == 1, "{s}");
+            assert_eq!(s.contains('┃'), extra == 1, "{s}");
+        }
+    }
+
     fn at(kind: MouseEventKind, (x, y): (u16, u16)) -> MouseEvent {
         MouseEvent {
             kind,
@@ -1486,6 +1557,82 @@ mod tests {
         let x = width(&s[y][..s[y].find("マージ可能").unwrap()]);
         a.mouse(at(CLICK, (x as u16, y as u16)), 0);
         assert_eq!(a.col, 2);
+    }
+
+    /// Going past the end does not have to be undone key by key.
+    #[test]
+    fn the_sheet_scrolls_back_at_once() {
+        let now = text::now();
+        let mut a = app(now);
+        a.key(KeyEvent::from(KeyCode::Enter), now);
+        let first = shot(&mut a, 60, 12, now, 0);
+        for _ in 0..50 {
+            a.key(KeyEvent::from(KeyCode::Char('j')), now);
+            shot(&mut a, 60, 12, now, 0);
+        }
+        let last = shot(&mut a, 60, 12, now, 0);
+        assert_ne!(first, last);
+        a.key(KeyEvent::from(KeyCode::Char('k')), now);
+        assert_ne!(shot(&mut a, 60, 12, now, 0), last);
+    }
+
+    /// A lasting notice must not hide which lanes there are.
+    #[test]
+    fn a_notice_leaves_the_names_of_the_lanes() {
+        let now = text::now();
+        for (w, h) in [(60, 24), (40, 12), (24, 9)] {
+            let mut a = app(now);
+            a.pulse.warning = Some("SSOの組織".into());
+            let s = shot(&mut a, w, h, now, 0).join("\n");
+            assert!(s.contains("SSOの組織"), "{s}");
+            assert_eq!(s.matches("要対応 3").count(), 2, "{s}");
+        }
+    }
+
+    /// Terminals and `width` have to agree on emoji, flags and accents, or
+    /// everything to the right of them moves.
+    #[test]
+    fn odd_characters_keep_the_edges_straight() {
+        let now = text::now();
+        for title in [
+            "👍🏽 skin tone 👍🏽👍🏽👍🏽",
+            "🇯🇵🇫🇷 flags 🇯🇵🇫🇷🇯🇵🇫🇷",
+            "👨‍👩‍👧‍👦 family 👨‍👩‍👧‍👦👨‍👩‍👧‍👦",
+            "e\u{301}e\u{301} accents e\u{301}e\u{301}e\u{301}e\u{301}",
+            "❤️ ☎️ 1️⃣ signs ❤️☎️1️⃣",
+            "한국어 제목 입니다 한국어",
+            "ｶﾞｷﾞ half ｶﾞｷﾞ",
+            "नमस्ते दुनिया नमस्ते",
+        ] {
+            for w in 79..=84 {
+                let mut a = app(now);
+                let mut b = (*a.board).clone();
+                for p in &mut b.prs {
+                    p.title = text::clean(title);
+                }
+                a.set_board(Arc::new(b), now);
+                a.slide = false;
+                let mut term = Terminal::new(TestBackend::new(w, 24)).unwrap();
+                term.draw(|f| draw(f, &mut a, now, 0)).unwrap();
+                let b = term.backend().buffer();
+                for (_, r) in plan(Rect::new(0, 0, w, 24), 0, false).lanes {
+                    for y in r.y + 1..r.bottom() - 1 {
+                        let row: Vec<&str> = (r.x..r.right()).map(|x| b[(x, y)].symbol()).collect();
+                        assert_eq!(row.last(), Some(&"│"), "{title} {w} {row:?}");
+                        assert_eq!(row[row.len() - 2], " ", "{title} {w} {row:?}");
+                        // What a terminal adds up when it draws the row.
+                        let mut cells = 0;
+                        let mut x = 0;
+                        while x < row.len() {
+                            let one = width(row[x]).max(1);
+                            cells += one;
+                            x += one;
+                        }
+                        assert_eq!(cells, row.len(), "{title} {w} {row:?}");
+                    }
+                }
+            }
+        }
     }
 
     /// In the sheet the address and each comment lead to their own place.

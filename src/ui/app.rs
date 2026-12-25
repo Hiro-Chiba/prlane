@@ -588,6 +588,25 @@ pub mod tests {
     }
 
     #[test]
+    fn a_reason_has_sixty_characters_at_most() {
+        let now = crate::text::now();
+        let mut a = app(now);
+        press(&mut a, 'p', now);
+        for _ in 0..MAX_HOLD_CHARS + 1 {
+            press(&mut a, '長', now);
+        }
+        a.key(KeyEvent::from(KeyCode::Backspace), now);
+        press(&mut a, '終', now);
+        press(&mut a, '超', now);
+        let Some(Action::EditLocal(LocalEdit::Hold(_, Some(h)))) =
+            a.key(KeyEvent::from(KeyCode::Enter), now)
+        else {
+            panic!("no hold");
+        };
+        assert_eq!(h.reason, "長".repeat(MAX_HOLD_CHARS - 1) + "終");
+    }
+
+    #[test]
     fn choice_stays_on_its_card_when_others_move() {
         let now = crate::text::now();
         let mut a = app(now);
