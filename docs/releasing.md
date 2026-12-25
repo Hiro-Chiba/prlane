@@ -22,6 +22,12 @@ These settings on GitHub apply to everyone, the maintainer included.
 - Tags that start with `v` cannot be moved or deleted. After a mistake, release a new version.
 - Only such a tag can use the `release` environment, and only after approval.
 
+The workflows keep to these rules.
+
+- Code of dependencies, such as build scripts, never runs in a job that can publish or write. The package is built and checked in `verify`, and `publish-crate` only uploads it.
+- Actions are pinned to a commit, because a tag can be moved. Dependabot updates the commit and the version beside it.
+- The token of the checkout is not left on disk for later steps.
+
 ## Choosing the version
 
 prlane follows [Semantic Versioning](https://semver.org/). While the version starts with `0.`, Cargo treats the middle number as the breaking one, so a change that breaks existing use bumps `0.Y.0` and everything else bumps the patch.
