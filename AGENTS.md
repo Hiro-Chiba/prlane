@@ -9,6 +9,7 @@ prlane is a terminal kanban board for your own GitHub pull requests, written in 
 - [Architecture](docs/architecture.md)
 - [Contributing](CONTRIBUTING.md)
 - [Releasing](docs/releasing.md)
+- [Security](SECURITY.md)
 - [Testing](docs/testing.md)
 - [User guide](docs/usage.md) and its [Japanese version](docs/usage_ja.md)
 
