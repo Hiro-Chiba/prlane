@@ -6,6 +6,8 @@ Notable changes to prlane are recorded here.
 
 ### Added
 
+- `prlane status --json` with one pull request brings everything needed to work on it: the description, every open comment in full with its thread and code, and links to failed checks. `--history` adds what was answered or resolved. The list has the address of each pull request.
+- `prlane skill` prints a skill that teaches coding agents to look here before they ask GitHub.
 - `d` settles follow-ups in the details as well, where they can be read.
 - The details name the lane, and not only by color.
 

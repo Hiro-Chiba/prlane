@@ -19,6 +19,7 @@ pub mod query;
 pub mod runner;
 pub mod status;
 pub mod store;
+pub mod talk;
 pub mod text;
 pub mod ui;
 pub mod ui_labels;

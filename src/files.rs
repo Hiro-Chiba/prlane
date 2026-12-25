@@ -2,15 +2,18 @@
 //!
 //! - `board.json` the board, rewritten only when it changes
 //! - `pulse.json` when it was last checked, rewritten on every check
+//! - `talks/` the conversation of each pull request on the board
 //! - `local.json` notes made in this tool (holds, finished follow-ups)
 //! - `fetch.lock` held by the one process that talks to GitHub
 //! - `poke` touched to ask that process for a refresh
 
-use crate::model::{Board, FILE_VERSION, Pulse};
+use crate::config::valid_repo;
+use crate::model::{Board, FILE_VERSION, Pr, Pulse};
+use crate::talk::Talk;
 use crate::text::{DAY, Ts};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -111,6 +114,41 @@ impl Paths {
     /// first never sees a board older than the pulse claims.
     pub fn save_board(&self, b: &Board) -> io::Result<()> {
         write_atomically(&self.file("board.json"), &serde_json::to_vec(b)?)
+    }
+
+    /// `None` for a name that GitHub does not allow, so that none leads
+    /// elsewhere. Lower case, because some systems do not tell cases apart.
+    fn talk_file(&self, pr: &Pr) -> Option<PathBuf> {
+        let name = format!("{}@{}.json", pr.repo.replace('/', "@"), pr.number);
+        valid_repo(&pr.repo).then(|| self.file("talks").join(name.to_lowercase()))
+    }
+
+    /// Leaves the file alone when nothing changed, as on most second looks.
+    pub fn save_talk(&self, pr: &Pr, t: &Talk) -> io::Result<()> {
+        let Some(f) = self.talk_file(pr) else {
+            return Ok(());
+        };
+        let new = serde_json::to_vec(t)?;
+        if fs::read(&f).is_ok_and(|old| old == new) {
+            return Ok(());
+        }
+        write_atomically(&f, &new)
+    }
+
+    pub fn load_talk(&self, pr: &Pr) -> Option<Talk> {
+        read(&self.talk_file(pr)?).filter(|t: &Talk| t.is_of(pr))
+    }
+
+    /// Removes the conversations of what has left the board.
+    pub fn prune_talks(&self, b: &Board) -> io::Result<()> {
+        let keep: HashSet<PathBuf> = b.prs.iter().filter_map(|p| self.talk_file(p)).collect();
+        for f in fs::read_dir(self.file("talks")).into_iter().flatten() {
+            let f = f?.path();
+            if !keep.contains(&f) {
+                fs::remove_file(f)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn save_pulse(&self, p: &Pulse) -> io::Result<()> {
@@ -275,6 +313,39 @@ pub mod tests {
         }
         fs::write(p.file("board.json"), &b).unwrap();
         assert_eq!(p.load_board(), Some(board));
+    }
+
+    #[test]
+    fn a_conversation_leaves_with_its_pull_request() {
+        let p = temp("talks");
+        let l = crate::ui_labels::choose(Some("ja"));
+        let (mut b, _) = crate::demo::board(crate::text::now(), l);
+        for pr in &b.prs {
+            let t = Talk {
+                version: FILE_VERSION,
+                id: pr.id.clone(),
+                ..Talk::default()
+            };
+            p.save_talk(pr, &t).unwrap();
+        }
+        let count = || fs::read_dir(p.file("talks")).unwrap().count();
+        assert_eq!(count(), b.prs.len());
+        let gone = b.prs.remove(0);
+        p.prune_talks(&b).unwrap();
+        assert_eq!(count(), b.prs.len());
+        assert!(p.load_talk(&gone).is_none());
+        assert!(b.prs.iter().all(|pr| p.load_talk(pr).is_some()));
+        // The number was given to another one, as after moving a repository.
+        let mut other = b.prs[0].clone();
+        other.id = "other".into();
+        assert!(p.load_talk(&other).is_none());
+        // A name that leads elsewhere writes nothing.
+        other.repo = "../../x".into();
+        p.save_talk(&other, &Talk::default()).unwrap();
+        assert_eq!(count(), b.prs.len());
+        b.prs.clear();
+        p.prune_talks(&b).unwrap();
+        assert_eq!(count(), 0);
     }
 
     /// Several windows write at the same moment.

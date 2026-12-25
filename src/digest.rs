@@ -3,7 +3,8 @@
 use crate::classify::{Ci, Facts, Reason};
 use crate::config::Rules;
 use crate::model::{Check, Detail, Followup, Note, Pr, Who};
-use crate::query::{Actor, Context, RawChecks, RawDetail, Review, ReviewState, Reviewer};
+use crate::query::{Actor, Context, RawChecks, RawDetail, Review, ReviewState, Reviewer, Thread};
+use crate::talk::State;
 use crate::text::{self, Ts, clean, excerpt};
 use crate::ui_labels::Labels;
 use std::collections::HashMap;
@@ -13,7 +14,7 @@ const MAX_NOTES: usize = 30;
 const MAX_CHECKS: usize = 10;
 
 /// GitHub shows accounts that no longer exist as `ghost`.
-fn login(a: &Option<Actor>) -> &str {
+pub fn login(a: &Option<Actor>) -> &str {
     a.as_ref().map_or("ghost", |a| &a.login)
 }
 
@@ -63,6 +64,30 @@ pub fn find_followup(body: &str, patterns: &[String]) -> Option<String> {
         })
 }
 
+pub fn is_pending(pending: &[Who], name: &str) -> bool {
+    pending.iter().any(|w| w.name == name)
+}
+
+/// Whose turn it is in a thread.
+pub fn thread_state(
+    t: &Thread,
+    viewer: &str,
+    rules: &Rules,
+    is_pending: impl Fn(&str) -> bool,
+) -> State {
+    let last = t.comments.nodes.last().and_then(|c| c.author.as_ref());
+    if t.is_resolved {
+        State::Resolved
+    } else if last.is_some_and(|a| a.login == viewer || is_pending(&a.login)) {
+        // I spoke last, or asked that person to look again, so it is their turn.
+        State::Answered
+    } else if last.is_some_and(Actor::is_bot) && !rules.count_bots {
+        State::NotCounted
+    } else {
+        State::Waiting
+    }
+}
+
 pub fn detail(raw: &RawDetail, viewer: &str, rules: &Rules) -> Detail {
     let is_me = |a: &Option<Actor>| a.as_ref().is_some_and(|a| a.login == viewer);
 
@@ -88,7 +113,7 @@ pub fn detail(raw: &RawDetail, viewer: &str, rules: &Rules) -> Detail {
             }
         })
         .collect();
-    let is_pending = |name: &str| pending.iter().any(|w| w.name == name);
+    let is_pending = |name: &str| is_pending(&pending, name);
 
     let opinions: Vec<&Review> = raw.opinions.iter().flat_map(|n| &n.nodes).collect();
     let who = |r: &&Review| Who {
@@ -122,20 +147,12 @@ pub fn detail(raw: &RawDetail, viewer: &str, rules: &Rules) -> Detail {
         .review_threads
         .nodes
         .iter()
-        .filter(|t| !t.is_resolved)
+        .filter(|t| thread_state(t, viewer, rules, is_pending) == State::Waiting)
         .filter_map(|t| {
             let last = t.comments.nodes.last()?;
-            // If I spoke last, or asked that person to look again, it is their turn.
-            if is_me(&last.author) || is_pending(login(&last.author)) {
-                return None;
-            }
-            let bot = last.author.as_ref().is_some_and(Actor::is_bot);
-            if bot && !rules.count_bots {
-                return None;
-            }
             Some(Note {
                 author: login(&last.author).to_owned(),
-                bot,
+                bot: last.author.as_ref().is_some_and(Actor::is_bot),
                 path: Some(t.path.clone()),
                 line: t.line,
                 at: last.created_at,
@@ -555,11 +572,11 @@ pub fn without_prefix(title: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use serde_json::json;
 
-    fn raw(v: serde_json::Value) -> RawDetail {
+    pub fn raw(v: serde_json::Value) -> RawDetail {
         let mut base = json!({
             "id": "P1", "headRefOid": "h2",
             "commits": {"nodes": [{"commit": {"committedDate": "2026-01-10T00:00:00Z"}}]},
@@ -573,7 +590,7 @@ mod tests {
         }
         serde_json::from_value(base).unwrap()
     }
-    fn user(name: &str) -> serde_json::Value {
+    pub fn user(name: &str) -> serde_json::Value {
         json!({"__typename": "User", "login": name})
     }
     fn review(name: &str, state: &str, day: u32, body: &str) -> serde_json::Value {

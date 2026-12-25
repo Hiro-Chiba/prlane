@@ -148,7 +148,20 @@ pub const LABELS: Labels = Labels {
     review_approved: "approved",
     review_changes: "changes requested",
     review_pending: "requested",
+    review_dismissed: "dismissed",
     bot: "bot",
+    talk_waiting: "to answer",
+    talk_answered: "answered",
+    talk_resolved: "resolved",
+    talk_not_counted: "bot, not counted",
+    talk_comment: "comment",
+    text_cut: |n| format!("{} more on GitHub", plural(n, "character", "characters")),
+    on_github: |n| {
+        format!(
+            "{} more on GitHub",
+            plural(n, "older comment", "older comments")
+        )
+    },
     detail_footer: &[("jk", "scroll"), ("o", "open"), ("esc", "back")],
     detail_done: ("d", "mark follow-ups done"),
     detail_undo: ("d", "reopen follow-ups"),
@@ -213,6 +226,7 @@ Exit codes:
   5  no such pull request on the board",
     cli_status_target: "web-app#142, owner/name#142, 142 or a pull request URL",
     cli_status_json: "Print JSON",
+    cli_status_history: "With one pull request, also what was answered or resolved",
     cli_status_column: "Only this lane",
     cli_status_branch: "Find the pull request by its branch",
     cli_status_max_age: "Exit with 3 when the data is older than this many seconds",
@@ -225,6 +239,7 @@ Exit codes:
     cli_config_density: "Space between cards",
     cli_config_ascii: "Draw with ASCII only",
     cli_config_lang: "Display language",
+    cli_skill: "Print the skill that tells coding agents how to use prlane",
     cli_doctor: "Check the login and measure what the queries cost",
     cli_demo_merged: "Merges this month to begin with. Shows every color in turn if left out",
     cli_demo: "Try the board with sample data, without contacting GitHub",
@@ -234,6 +249,12 @@ Exit codes:
     status_stale: |age| format!("This is {age} old and may differ from GitHub"),
     status_not_running: "Nothing is updating it. Run prlane or prlane watch",
     status_not_found: |target| format!("Not on the board: {target}"),
+    status_history: |n| {
+        format!(
+            "{} before that. See them with --history",
+            plural(n, "comment", "comments")
+        )
+    },
     status_ambiguous: |target, found| format!("Several pull requests match {target}: {found}"),
 
     doctor_login: |user, host| format!("Logged in as @{user} ({host})"),

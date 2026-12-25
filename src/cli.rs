@@ -6,7 +6,7 @@ use crate::status::{self, Ask};
 use crate::ui_labels::{self, Labels};
 use crate::{doctor, text, ui};
 use clap::builder::PossibleValuesParser;
-use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, value_parser};
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::mpsc;
@@ -56,6 +56,14 @@ fn command(l: &'static Labels) -> Command {
                         .help(l.cli_status_column),
                 )
                 .arg(
+                    Arg::new("history")
+                        .long("history")
+                        .action(ArgAction::SetTrue)
+                        .requires("one")
+                        .help(l.cli_status_history),
+                )
+                .group(ArgGroup::new("one").args(["target", "branch"]))
+                .arg(
                     Arg::new("json")
                         .long("json")
                         .action(ArgAction::SetTrue)
@@ -99,6 +107,7 @@ fn command(l: &'static Labels) -> Command {
                         .help(l.cli_config_lang),
                 ),
         )
+        .subcommand(Command::new("skill").about(l.cli_skill))
         .subcommand(Command::new("doctor").about(l.cli_doctor))
         .subcommand(
             Command::new("demo").about(l.cli_demo).arg(
@@ -126,6 +135,10 @@ pub fn main() -> ExitCode {
     let result = match m.subcommand() {
         Some(("status", a)) => return status(&paths, &cfg, a),
         Some(("config", a)) => config(&paths, cfg, a),
+        Some(("skill", _)) => {
+            print(include_str!("../skills/prlane/SKILL.md"));
+            Ok(())
+        }
         Some(("demo", a)) => ui::demo(cfg, a.get_one("merged").copied()),
         other => match cfg.host() {
             Err(e) => Err(e.message(l)),
@@ -171,6 +184,7 @@ fn status(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
             .get_one::<String>("column")
             .and_then(|c| Column::ALL.into_iter().find(|k| k.code() == c)),
         json: a.get_flag("json"),
+        history: a.get_flag("history"),
         max_age: a.get_one::<i64>("max-age").copied(),
     };
     let r = status::answer(paths, &ask, l, text::now());

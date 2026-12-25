@@ -5,7 +5,7 @@ use crate::text::Ts;
 use serde::{Deserialize, Serialize};
 
 /// Raise when the shape changes. Files of another version are fetched again, not read.
-pub const FILE_VERSION: u32 = 1;
+pub const FILE_VERSION: u32 = 2;
 
 /// A person or team, and when they acted or were asked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

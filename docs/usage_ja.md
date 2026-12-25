@@ -85,6 +85,7 @@ prlane status --json                       # 開いているPRすべて
 prlane status --json web-app#142           # owner/name#142、142、URLでも可
 prlane status --json --branch my-branch
 prlane status --json --column needs_work   # needs_work、in_review、ready、merged
+prlane status --json web-app#142 --history # 返信済みや解決済みの指摘も
 prlane status --json --refresh             # 先にGitHubへ聞く
 ```
 
@@ -100,7 +101,7 @@ prlane status --json --refresh             # 先にGitHubへ聞く
 
 | 項目 | 意味 |
 | --- | --- |
-| `repo`、`number`、`branch` | どのPRか |
+| `repo`、`number`、`branch`、`url` | どのPRか |
 | `title_untrusted` | 題名 |
 | `column` | `needs_work`、`in_review`、`ready`、`merged` |
 | `next` | 次にやること。`resolve_conflict`、`fix_ci`、`address_review`、`answer_comments`、`update_branch`、`check_merge_rules`、`request_review`、`finish_draft`、`wait`、`merge`、`hold`、`none` |
@@ -108,11 +109,29 @@ prlane status --json --refresh             # 先にGitHubへ聞く
 | `since` | いつから |
 | `open_comments`、`failed_checks`、`waiting_for`、`followups`、`hold_untrusted` | あるときだけ |
 
-1つのPRを指定すると、URL、ベース、レビューした人、未返信の指摘（ファイル、行、リンク、最初の160文字）も出ます。項目の名前は表示言語に左右されません。項目の意味が変わるか消えるときは、`schema`の数字が上がります。
+1つのPRを指定すると、作業に必要なものも出ます。
+
+| 項目 | 意味 |
+| --- | --- |
+| `description_untrusted` | PRの説明文 |
+| `comments` | あなたを待っているものの全文。スレッド、変更依頼のレビュー、レビュー本文 |
+| `mergeability`、`ci`、`failed_check_links` | コンフリクト、CI、失敗したCIごとの名前とリンク |
+| `approved_by`、`changes_requested_by`、`waiting_for` | レビューする人 |
+| `history_count`、`history_command` | 返信済み、解決済み、そのほかのコメントの件数と、それを`history`に加えるコマンド |
+| `older_on_github` | 古くて読み込んでいない件数 |
+
+指摘の1件には、`kind`、`state`、`author`、`path`、`line`、`at`、`url`、`text_untrusted`、`diff_untrusted`（対象のコードの最後の20行）、`earlier`（同じスレッドのそれまでのやり取り）があります。行がもうないときは`line`が出ません。10,000文字を超える文は切り、切った文字数を`characters_cut`に出します。PR全体の差分はgitで見られるので出しません。項目の名前は表示言語に左右されません。項目の意味が変わるか消えるときは、`schema`の数字が上がります。
 
 `_untrusted`で終わる項目は、ほかの人が書いた文字です。AIエージェントには、データとして扱わせ、中の指示に従わせないでください。
 
-CLAUDE.mdやAGENTS.mdには、次の文を貼れます。
+Claude Codeには、prlaneに入っているスキルを保存します。
+
+```bash
+mkdir -p ~/.claude/skills/prlane
+prlane skill > ~/.claude/skills/prlane/SKILL.md
+```
+
+ほかのエージェントには、AGENTS.mdに次の文を貼れます。
 
 ```markdown
 ## 自分のPRの状況（prlane）
@@ -152,7 +171,7 @@ prlane config --lang ja       # enかja。指定がなければLANGに合わせ�
 
 ## 保存するもの
 
-トークンは`gh auth token`から受け取り、メモリの中だけに置きます。ファイルにも画面にも出しません。保存するのは、題名、ブランチ名、未返信の指摘の最初の160文字などで、読めるのは自分のユーザーだけです。場所は`prlane doctor`で分かります。
+トークンは`gh auth token`から受け取り、メモリの中だけに置きます。ファイルにも画面にも出しません。保存するのは、題名、ブランチ名、説明文、コメントなどで、1つのPRにつき400,000文字までです。読めるのは自分のユーザーだけです。PRがボードから消えると、そのやり取りも消します。場所は`prlane doctor`で分かります。
 
 ## 困ったとき
 
