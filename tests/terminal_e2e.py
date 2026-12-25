@@ -299,6 +299,32 @@ def an_agent_needs_no_other_source(c):
     assert len(os.listdir(os.path.join(c.home, "data", "talks"))) == 3
 
 
+def the_details_keep_the_past(c):
+    """What was settled stays readable, and news arrive while reading."""
+    c.github.comment(3, 1, "First point")
+    s = c.open()
+    s.wait("Needs action 1")
+    s.press("1\r")
+    s.wait("First point")
+    s.read(1.1)  # GitHub tells changes apart by the second.
+    with c.github.lock:
+        threads = c.github.details["PR_3"]["reviewThreads"]
+        threads["nodes"][0]["isResolved"] = True
+        threads["nodes"].append({"isResolved": False, "path": "b.rs", "line": 9, "comments": {
+            "totalCount": 1, "nodes": [{**threads["nodes"][0]["comments"]["nodes"][0],
+                                        "body": "Second point", "bodyText": "Second point"}]}})
+        threads["totalCount"] = 14
+    c.github.change(3)
+    s.wait("Second point", 8)
+    text = s.text()
+    assert text.index("Second point") < text.index("Earlier 1") < text.index("First point"), text
+    assert "resolved" in text and "12 older comments only on GitHub" in text, text
+    s.press("\x1b")
+    s.wait("choose")
+    s.press("q")
+    assert s.ended() == 0
+
+
 def settings_reach_an_open_board(c):
     """A change made in another terminal shows at once and is not lost when
     the board saves a setting of its own."""
@@ -432,7 +458,7 @@ def demo_needs_no_network(c):
 CASES = [
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
     offline_keeps_the_last_board, exclusion_is_saved_and_undone, a_click_opens_the_pull_request,
-    the_window_can_change_at_any_time, an_agent_needs_no_other_source, settings_reach_an_open_board, notes_reach_the_other_window,
+    the_window_can_change_at_any_time, an_agent_needs_no_other_source, the_details_keep_the_past, settings_reach_an_open_board, notes_reach_the_other_window,
     a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, demo_needs_no_network, it_can_be_put_aside_and_brought_back,

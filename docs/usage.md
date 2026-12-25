@@ -52,7 +52,7 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 | `j` `k` / `↓` `↑` / wheel | Move through the cards |
 | `1` to `4` | Jump to a lane |
 | `g` `G` | First or last card |
-| `Enter` | Details: reviewers, failed checks, open comments |
+| `Enter` | Details: reviewers, failed checks, and the comments, old ones too |
 | `o` / click on a title | Open in the browser |
 | `p` | Put on hold, or resume |
 | `d` | Mark follow-ups done, or undo |
@@ -63,7 +63,7 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 | `r` | Refresh now |
 | `q` | Quit |
 
-**Details.** The frame names the lane, and the rows below the title say what matters first: the state, the reviews, failed checks, and the branch. Then come the comments that wait for your answer, and follow-ups. The address is at the end. The big number stands still while details are open.
+**Details.** The frame names the lane, and the rows below the title say what matters first: the state, the reviews, failed checks, and the branch. Then come the comments that wait for you, in full, and follow-ups. Below "Earlier" is what was answered, resolved, or only said, with the newest on top and each thread from its beginning. The address is at the end. `n` and `N` go to the next and the previous comment, `Space` and `b` turn a page, `g` and `G` go to the start and the end, and `2/6` on the frame means the second of six comments. What happened earlier does not change the lane. The newest 30 threads (100 when there are more), 50 reviews, and 30 other comments are read, and a line says how many more are on GitHub. The big number stands still while details are open.
 
 **Long lanes.** `↓6` on the frame means six more below, and the bright part of the right side shows where you are. The lane in use has a bold name and a thick top.
 

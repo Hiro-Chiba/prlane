@@ -9,7 +9,10 @@ mod theme;
 
 use crate::config::Config;
 use crate::files::{Local, Paths};
+use crate::model::Pr;
 use crate::runner::{Cmd, Runner, Update};
+use crate::talk::Talk;
+use crate::ui_labels::Labels;
 use crate::{demo, text};
 use app::{Action, App};
 use ratatui::DefaultTerminal;
@@ -35,6 +38,7 @@ enum Signal {
 /// Where the loop sends what the keys asked for.
 trait Outside {
     fn refresh(&mut self);
+    fn talk(&self, pr: &Pr) -> Option<Talk>;
     fn save_config(&mut self, edit: &app::ConfigEdit, cfg: &Config) -> Result<(), String>;
     fn edit_local(&mut self, edit: app::LocalEdit, local: &mut Local) -> io::Result<()>;
 }
@@ -47,6 +51,9 @@ struct Live {
 impl Outside for Live {
     fn refresh(&mut self) {
         let _ = self.commands.send(Cmd::Refresh);
+    }
+    fn talk(&self, pr: &Pr) -> Option<Talk> {
+        self.paths.load_talk(pr)
     }
     fn save_config(&mut self, edit: &app::ConfigEdit, cfg: &Config) -> Result<(), String> {
         let file = self.paths.config_file();
@@ -65,10 +72,13 @@ impl Outside for Live {
 }
 
 /// Nothing leaves the demo.
-struct Demo;
+struct Demo(&'static Labels);
 
 impl Outside for Demo {
     fn refresh(&mut self) {}
+    fn talk(&self, pr: &Pr) -> Option<Talk> {
+        demo::talk(pr, text::now(), self.0)
+    }
     fn save_config(&mut self, _: &app::ConfigEdit, _: &Config) -> Result<(), String> {
         Ok(())
     }
@@ -148,7 +158,7 @@ pub fn demo(cfg: Config, merged: Option<u32>) -> Result<(), String> {
         }
     });
     let theme = Theme::detect(cfg.ascii);
-    screen(App::new(cfg, theme, Local::default()), Demo, tx, rx)
+    screen(App::new(cfg, theme, Local::default()), Demo(l), tx, rx)
 }
 
 fn screen(
@@ -248,6 +258,7 @@ fn events(
         // One frame past the end, so that every card is drawn at rest.
         let before = app.frame_ms(t);
         if stale {
+            app.sync_talk(|pr| outside.talk(pr));
             execute!(io::stdout(), BeginSynchronizedUpdate)?;
             term.draw(|f| draw::draw(f, app, now, t))?;
             execute!(io::stdout(), EndSynchronizedUpdate)?;

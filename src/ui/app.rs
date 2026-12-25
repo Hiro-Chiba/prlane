@@ -3,6 +3,7 @@
 use crate::config::{Config, Density};
 use crate::files::{Done, Hold, Local};
 use crate::model::{Board, Pr, Pulse};
+use crate::talk::Talk;
 use crate::text::Ts;
 use crate::ui::motion::{FRAME_MS, Motion};
 use crate::ui::number::Number;
@@ -140,6 +141,12 @@ pub struct App {
     /// The next layout may slide cards, because the data changed.
     pub slide: bool,
     last_excluded: Option<String>,
+    /// The conversation of the open details, by id. `None` inside when there is
+    /// none to read.
+    pub talk: Option<(String, Option<Talk>)>,
+    /// Where each comment begins in the details, and how many lines fit.
+    pub anchors: Vec<usize>,
+    pub page: usize,
 }
 
 impl App {
@@ -166,11 +173,16 @@ impl App {
             focused: true,
             slide: false,
             last_excluded: None,
+            talk: None,
+            anchors: Vec::new(),
+            page: 1,
         }
     }
 
     pub fn set_board(&mut self, b: Arc<Board>, now: Ts) {
         self.board = b;
+        // The conversation may have gone on.
+        self.talk = None;
         self.arrange(now);
         self.slide = self.cfg.animation;
         if let Mode::Detail { id, .. } = &self.mode
@@ -198,6 +210,19 @@ impl App {
             self.local = local;
             self.arrange(now);
             self.slide = self.cfg.animation;
+        }
+    }
+
+    /// Reads the conversation of the open details when it is new, and lets go
+    /// of it when they are closed.
+    pub fn sync_talk(&mut self, read: impl FnOnce(&Pr) -> Option<Talk>) {
+        let Mode::Detail { id, .. } = &self.mode else {
+            self.talk = None;
+            return;
+        };
+        let Some(pr) = self.find(id) else { return };
+        if self.talk.as_ref().is_none_or(|(id, _)| *id != pr.id) {
+            self.talk = Some((pr.id.clone(), read(pr)));
         }
     }
 
@@ -345,11 +370,38 @@ impl App {
             },
             Mode::Detail { id, top } => match k.code {
                 KeyCode::Char('j') | KeyCode::Down => {
-                    *top += 1;
+                    *top = top.saturating_add(1);
                     None
                 }
                 KeyCode::Char('k') | KeyCode::Up => {
                     *top = top.saturating_sub(1);
+                    None
+                }
+                // One line stays, to find the place again.
+                KeyCode::Char(' ') | KeyCode::PageDown => {
+                    *top = top.saturating_add(self.page.saturating_sub(1).max(1));
+                    None
+                }
+                KeyCode::Char('b') | KeyCode::PageUp => {
+                    *top = top.saturating_sub(self.page.saturating_sub(1).max(1));
+                    None
+                }
+                KeyCode::Char('g') | KeyCode::Home => {
+                    *top = 0;
+                    None
+                }
+                KeyCode::Char('G') | KeyCode::End => {
+                    *top = usize::MAX;
+                    None
+                }
+                KeyCode::Char('n') => {
+                    if let Some(at) = self.anchors.iter().find(|at| **at > *top) {
+                        *top = *at;
+                    }
+                    None
+                }
+                KeyCode::Char('N') => {
+                    *top = *self.anchors.iter().rfind(|at| **at < *top).unwrap_or(&0);
                     None
                 }
                 KeyCode::Char('o') => {

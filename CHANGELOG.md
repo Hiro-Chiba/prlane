@@ -17,6 +17,7 @@ prlane 0.1.1 lets coding agents work on review comments from the local copy, mak
 
 ### Added
 
+- The details show every comment in full, and below them what was answered, resolved, or only said. `n` and `N` go from comment to comment, and `Space`, `b`, `g`, and `G` scroll further.
 - `prlane status --json REPO#NUMBER` gives everything needed to work on a pull request, namely the description, every open comment in full with its thread and code, and links to failed checks. `--history` adds what was answered or resolved. The list now has the address of each pull request.
 - `prlane skill` prints a skill that teaches coding agents to look here before they ask GitHub.
 - `d` marks follow-ups as done in the details too, where you read them.

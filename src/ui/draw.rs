@@ -6,6 +6,7 @@ use crate::config::Density;
 use crate::digest::{SEP, people, without_prefix};
 use crate::model::{Detail, Note, Pr};
 use crate::status::card_line;
+use crate::talk::{self, Item, State};
 use crate::text::{self, Ts, fit, short_span, width, wrap};
 use crate::ui::app::{App, Hit, LIT_SECS, Mode};
 use crate::ui::motion::Spot;
@@ -748,6 +749,9 @@ fn footer(p: &mut Pen, app: &App, area: Rect, now: Ts) {
         }
         Mode::Detail { id, .. } => {
             with_more = l.detail_footer.to_vec();
+            if app.anchors.len() > 1 {
+                with_more.push(l.detail_next);
+            }
             let pr = app.find(id);
             let count = |p: &Pr| p.detail.as_ref().map_or(0, |d| d.followups.len());
             if let Some(pr) = pr.filter(|p| count(p) > 0) {
@@ -790,6 +794,7 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
     let mut links: Vec<Option<String>> = Vec::new();
     let mut of = String::new();
     let mut top = 0;
+    let mut anchors = Vec::new();
     let mut lane = "";
     let (title, tone) = match &app.mode {
         Mode::Help => {
@@ -821,7 +826,9 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
         Mode::Detail { id, top: scroll } => {
             let Some(pr) = app.find(id) else { return };
             let w = usize::from(inner).min(READING_WIDTH);
-            (lines, links) = detail(app, pr, w, now).into_iter().unzip();
+            let (all, at) = detail(app, pr, w, now);
+            (lines, links) = all.into_iter().unzip();
+            anchors = at;
             of.clone_from(id);
             let page = usize::from(r.height.saturating_sub(2));
             top = (*scroll).min(lines.len().saturating_sub(page));
@@ -865,18 +872,30 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
         if of.is_empty() {
             scroll_marks(p, app, r, &title, tone, (top, below, rows));
         } else {
-            // Its lines are not worth counting.
+            // Its lines are not worth counting, but its comments are.
             scroll_bar(p, app, r, tone, (top, below, rows));
+            let all = anchors.len();
+            let at = match below {
+                0 => all,
+                _ => anchors.iter().take_while(|a| **a <= top).count().max(1),
+            };
+            let s = format!(" {at}/{all} ");
+            if all > 1 && width(&s) + 4 <= r.width.into() {
+                p.right(r.right() - 1, r.bottom() - 1, &[(&s, t.fg(tone))]);
+            }
         }
     }
     // Keys pressed at the end must not have to be taken back.
     if let Mode::Detail { top: at, .. } = &mut app.mode {
         *at = top;
     }
+    app.anchors = anchors;
+    app.page = rows;
     app.hits.extend(hits);
 }
 
-fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
+/// The lines, and where each comment begins.
+fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
     let (l, t) = (app.labels, app.theme);
     let plain = Style::new();
     let muted = t.fg(Tone::Muted);
@@ -957,7 +976,68 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
             None,
         ));
     };
-    let notes: Vec<&Note> = d.threads.iter().chain(&d.comments).collect();
+    let mut anchors = Vec::new();
+    let whole = app.talk.as_ref().filter(|(id, _)| *id == pr.id);
+    let whole = whole.and_then(|(_, t)| t.as_ref());
+    let (open, rest) = whole.map(|t| t.split()).unwrap_or_default();
+    // A thread as it went, one below the other. The place and what became of
+    // it stand behind the first name.
+    let item = |out: &mut Vec<Linked>, i: &Item| {
+        let short = w.saturating_sub(2);
+        for (n, s) in i.said.iter().enumerate() {
+            let mut head = s.author.clone();
+            if s.bot {
+                head = format!("{head} ({})", l.bot);
+            }
+            if n == 0 {
+                head += &match (&i.path, i.line) {
+                    (Some(p), Some(line)) => format!("  {p}:{line}"),
+                    (Some(p), None) => format!("  {p}"),
+                    _ => String::new(),
+                };
+            }
+            let mut when = ago(s.at);
+            if n == 0 && (i.state != State::Waiting || i.verdict.is_some()) {
+                when = format!("{when}{SEP}{}", talk::tag(i, l));
+            }
+            let url = Some(s.url.clone());
+            // Where both do not fit, neither is torn apart.
+            if width(&head) + width(&when) + width(SEP) <= w {
+                out.push((vec![(head + SEP + &when, link)], url.clone()));
+            } else {
+                for h in wrap(&head, w) {
+                    out.push((vec![(h, link)], url.clone()));
+                }
+                out.push((vec![(when, link)], url.clone()));
+            }
+            if n == 0 && i.left_out > 0 {
+                let more = format!("  {}", (l.on_github)(i.left_out));
+                out.push((vec![(more, muted)], url.clone()));
+            }
+            for line in s.text.text.lines() {
+                for part in wrap(&line.replace('\t', "    "), short) {
+                    out.push((vec![(format!("  {part}"), plain)], url.clone()));
+                }
+            }
+            if s.text.cut > 0 {
+                let more = format!("  {}", (l.text_cut)(s.text.cut));
+                out.push((vec![(more, muted)], url.clone()));
+            }
+        }
+    };
+    if !open.is_empty() {
+        section(&mut out, l.detail_threads);
+    }
+    for (n, i) in open.iter().enumerate() {
+        if n > 0 {
+            out.push((vec![], None));
+        }
+        anchors.push(out.len());
+        item(&mut out, i);
+    }
+    // Without the conversation, what the board knows.
+    let notes = d.threads.iter().chain(&d.comments);
+    let notes: Vec<&Note> = notes.filter(|_| whole.is_none()).collect();
     if !notes.is_empty() {
         section(&mut out, l.detail_threads);
     }
@@ -965,6 +1045,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
         if i > 0 {
             out.push((vec![], None));
         }
+        anchors.push(out.len());
         let mut head = n.author.clone();
         if n.bot {
             head = format!("{head} ({})", l.bot);
@@ -997,9 +1078,22 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> Vec<Linked> {
             }
         }
     }
+    if !rest.is_empty() {
+        section(&mut out, &format!("{} {}", l.detail_history, rest.len()));
+    }
+    for (n, i) in rest.iter().enumerate() {
+        if n > 0 {
+            out.push((vec![], None));
+        }
+        anchors.push(out.len());
+        item(&mut out, i);
+    }
     out.push((vec![], None));
+    if let Some(n) = whole.map(|t| t.left_out).filter(|n| *n > 0) {
+        out.push((vec![((l.on_github)(n), muted)], Some(pr.url.clone())));
+    }
     out.push((vec![(pr.url.clone(), link)], Some(pr.url.clone())));
-    out
+    (out, anchors)
 }
 
 #[cfg(test)]
@@ -1406,6 +1500,144 @@ mod tests {
                         }
                         assert_eq!(cells, row.len(), "{title} {w} {row:?}");
                     }
+                }
+            }
+        }
+    }
+
+    /// The details of web-app #142 with this conversation.
+    fn reading(t: crate::talk::Talk, now: Ts) -> App {
+        let mut a = app(now);
+        a.key(KeyEvent::from(KeyCode::Enter), now);
+        a.sync_talk(|pr| {
+            Some(crate::talk::Talk {
+                id: pr.id.clone(),
+                ..t
+            })
+        });
+        a
+    }
+
+    fn past(n: usize, text: &str, now: Ts) -> crate::talk::Talk {
+        let (b, _) = demo::board(now, ui_labels::choose(Some("ja")));
+        let mut t = demo::talk(&b.prs[0], now, ui_labels::choose(Some("ja"))).unwrap();
+        let mut one = t.items.last().unwrap().clone();
+        one.said.truncate(1);
+        one.said[0].text.text = text.into();
+        t.items = (0..n)
+            .map(|i| {
+                let mut one = one.clone();
+                one.said[0].url = format!("https://github.com/example/web-app/pull/142#r{i}");
+                one
+            })
+            .collect();
+        t
+    }
+
+    #[test]
+    fn the_details_keep_the_past() {
+        let now = text::now();
+        let l = ui_labels::choose(Some("ja"));
+        let (b, _) = demo::board(now, l);
+        let mut a = reading(demo::talk(&b.prs[0], now, l).unwrap(), now);
+        let s = shot(&mut a, 100, 60, now, 0).join("\n");
+        let at = |what: &str| s.find(what).unwrap_or_else(|| panic!("{what}\n{s}"));
+        // What to do, then the rest, each thread from its beginning.
+        assert!(at("filter.ts:58") < at("これまで 4"), "{s}");
+        assert!(at("これまで 4") < at("タグで絞る") && at("タグで絞る") < at("タグ3つ"));
+        assert!(at("返信済み") < at("解決済み"));
+        assert!(!s.contains("6/6"), "all is visible\n{s}");
+        // The lanes do not count it.
+        assert!(s.contains("未返信の指摘 2件"), "{s}");
+        // Closing lets go of it.
+        a.key(KeyEvent::from(KeyCode::Esc), now);
+        a.sync_talk(|_| None);
+        assert!(a.talk.is_none());
+    }
+
+    /// None, one, and many, from the first to the last and back.
+    #[test]
+    fn keys_go_from_comment_to_comment() {
+        let now = text::now();
+        let press = |a: &mut App, k| {
+            a.key(KeyEvent::from(k), now);
+            let s = shot(a, 60, 20, now, 0).join("\n");
+            let Mode::Detail { top, .. } = a.mode else {
+                panic!("closed")
+            };
+            (top, s)
+        };
+        for n in [0, 1] {
+            let mut a = reading(past(n, "短い", now), now);
+            let (_, s) = press(&mut a, KeyCode::Char('n'));
+            assert!(
+                !s.contains(&format!("/{n} ")) && !s.contains("次の指摘"),
+                "{s}"
+            );
+            assert_eq!(s.contains("これまで"), n > 0);
+        }
+        let mut a = reading(past(30, "一つ目の行\n\n\tcode", now), now);
+        let (_, s) = press(&mut a, KeyCode::Home);
+        assert!(s.contains(" 1/30 ") && s.contains("次の指摘"), "{s}");
+        let mut last = 0;
+        for i in 1..=20 {
+            let (top, s) = press(&mut a, KeyCode::Char('n'));
+            assert!(top > last && s.contains(&format!(" {i}/30 ")), "{i}\n{s}");
+            assert!(s.lines().nth(3).unwrap().contains("mika"), "{s}");
+            last = top;
+        }
+        let (top, s) = press(&mut a, KeyCode::Char('N'));
+        assert!(top < last && s.contains(" 19/30 "), "{s}");
+        // The end holds, and one key goes back.
+        let (end, s) = press(&mut a, KeyCode::Char('G'));
+        assert!(s.contains(" 30/30 ") && s.contains("pull/142"), "{s}");
+        for k in ['n', 'j', ' ', 'G'] {
+            assert_eq!(press(&mut a, KeyCode::Char(k)).0, end);
+        }
+        assert_eq!(press(&mut a, KeyCode::Char('k')).0, end - 1);
+        // A page leaves one line to go on from.
+        let (top, _) = press(&mut a, KeyCode::PageUp);
+        assert_eq!(end - 1 - top, a.page - 1);
+        assert_eq!(press(&mut a, KeyCode::PageDown).0, end - 1);
+        assert_eq!(press(&mut a, KeyCode::Char('g')).0, 0);
+        for k in ['N', 'k', 'b'] {
+            assert_eq!(press(&mut a, KeyCode::Char(k)).0, 0);
+        }
+    }
+
+    /// Nothing is left out without a word, at any size.
+    #[test]
+    fn what_is_missing_is_said() {
+        let now = text::now();
+        let mut t = past(1, "x", now);
+        t.left_out = 12;
+        t.items[0].left_out = 3;
+        t.items[0].said[0].text.cut = 45;
+        for (w, h) in [(100, 60), (30, 60)] {
+            let s = shot(&mut reading(t.clone(), now), w, h, now, 0).join("\n");
+            for n in ["12件", "3件", "45文字"] {
+                assert!(s.contains(n), "{n}\n{s}");
+            }
+        }
+        let s = shot(&mut reading(past(1, "x", now), now), 100, 60, now, 0).join("\n");
+        assert!(!s.contains("GitHubにあります"), "{s}");
+    }
+
+    #[test]
+    fn a_conversation_fits_any_window() {
+        let now = text::now();
+        let text = "👍🏽 `is_enabled_for_everyone` 🇯🇵\n\tlet 値 = \"日本語の長い文字列です\";\n\n```\nx\n```";
+        let mut a = reading(past(40, text, now), now);
+        for (w, h) in [(24, 9), (25, 10), (40, 16), (79, 24), (150, 50)] {
+            for k in ['g', 'n', ' ', 'G', 'N'] {
+                a.key(KeyEvent::from(KeyCode::Char(k)), now);
+                let s = shot(&mut a, w, h, now, 0);
+                let frame = s.iter().filter(|r| r.starts_with('│'));
+                for row in frame {
+                    assert!(
+                        row.ends_with(['│', '┃']) && width(row) == usize::from(w),
+                        "{w} {row}"
+                    );
                 }
             }
         }

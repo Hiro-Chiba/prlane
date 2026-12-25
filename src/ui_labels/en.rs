@@ -107,6 +107,12 @@ pub const LABELS: Labels = Labels {
         terms: "Shared glossary",
         empty_query: "This also seems to filter when the text is empty",
         reuse: "An existing function could do this",
+        asked: "Does this cover tags too?",
+        answered: "Yes, I tried it with three tags",
+        name: "`flag` could be called `is_filtered`",
+        renamed: "Renamed",
+        summary: "Reads well. Two small points are left",
+        split: "Moved the query into its own function, so that the list can use it too",
         later: "LGTM. The error messages can go in a separate PR",
     },
 
@@ -148,6 +154,8 @@ pub const LABELS: Labels = Labels {
     review_approved: "approved",
     review_changes: "changes requested",
     review_pending: "requested",
+    detail_history: "Earlier",
+    detail_next: ("n", "next comment"),
     review_dismissed: "dismissed",
     bot: "bot",
     talk_waiting: "to answer",
@@ -155,10 +163,15 @@ pub const LABELS: Labels = Labels {
     talk_resolved: "resolved",
     talk_not_counted: "bot, not counted",
     talk_comment: "comment",
-    text_cut: |n| format!("{} more on GitHub", plural(n, "character", "characters")),
+    text_cut: |n| {
+        format!(
+            "{} more only on GitHub",
+            plural(n, "character", "characters")
+        )
+    },
     on_github: |n| {
         format!(
-            "{} more on GitHub",
+            "{} only on GitHub",
             plural(n, "older comment", "older comments")
         )
     },

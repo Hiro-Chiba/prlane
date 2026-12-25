@@ -102,6 +102,10 @@ pub struct Labels {
     pub review_approved: &'static str,
     pub review_changes: &'static str,
     pub review_pending: &'static str,
+    /// What was answered, resolved or only said.
+    pub detail_history: &'static str,
+    /// Added when there are several comments.
+    pub detail_next: (&'static str, &'static str),
     pub review_dismissed: &'static str,
     pub bot: &'static str,
     /// Whose turn it is in a thread, or what kind of comment it is.
@@ -243,6 +247,12 @@ pub struct Sample {
     pub terms: &'static str,
     pub empty_query: &'static str,
     pub reuse: &'static str,
+    pub asked: &'static str,
+    pub answered: &'static str,
+    pub name: &'static str,
+    pub renamed: &'static str,
+    pub summary: &'static str,
+    pub split: &'static str,
     pub later: &'static str,
 }
 
