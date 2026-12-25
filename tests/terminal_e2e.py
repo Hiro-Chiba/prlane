@@ -166,6 +166,24 @@ def signals_restore_the_terminal(c):
         assert s.ended() == 0 and LEAVE in s.raw and MOUSE_OFF in s.raw
 
 
+def it_can_be_put_aside_and_brought_back(c):
+    """Ctrl+Z gives the terminal back, `fg` takes it again."""
+    s = c.open()
+    s.wait("In review 3")
+    s.press("\x1a")
+    end = time.time() + 5
+    while LEAVE not in s.raw:
+        assert time.time() < end, "did not leave"
+        s.read(0.1)
+    assert MOUSE_OFF in s.raw
+    s.raw = b""
+    os.kill(s.pid, signal.SIGCONT)
+    s.wait("In review 3", 5)
+    assert MOUSE_ON in s.raw
+    s.press("q")
+    assert s.ended() == 0
+
+
 def two_boards_share_one_fetcher(c):
     first = c.open()
     first.wait("Sample change number 1")
@@ -387,7 +405,7 @@ CASES = [
     the_window_can_change_at_any_time, settings_reach_an_open_board, notes_reach_the_other_window,
     a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
-    missing_login_says_what_to_do, demo_needs_no_network,
+    missing_login_says_what_to_do, demo_needs_no_network, it_can_be_put_aside_and_brought_back,
 ]
 
 

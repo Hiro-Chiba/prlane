@@ -343,8 +343,11 @@ fn act(
 fn suspend(term: &mut DefaultTerminal, mouse: bool) -> io::Result<()> {
     leave();
     signal_hook::low_level::emulate_default_handler(signal_hook::consts::SIGTSTP)?;
+    // A new terminal starts with an empty screen and draws everything.
+    // `Terminal::clear` would ask for the place of the cursor, and the answer
+    // goes to the thread that waits for keys.
     *term = enter(mouse)?;
-    term.clear()
+    Ok(())
 }
 
 #[cfg(not(unix))]
