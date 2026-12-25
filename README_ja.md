@@ -9,7 +9,7 @@
 
 **あなたのPRを、いるべきレーンへ。**
 
-![英語表示のprlane。カードが「Needs action」から「In review」へ移る](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
+![英語表示のprlane。指摘を読み、カードが次のレーンへ移り、リポジトリを除外し、後続対応を完了にする](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
 
 自分のGitHub PRの状況を確認できる、ターミナルのカンバンです。5秒ごとに確かめ、変化があるとカードが次のレーンへなめらかに移ります。
 
@@ -49,6 +49,10 @@ prlane status --json   # 保存した状況をスクリプトから読む
 | `x` / `u` | リポジトリを除外・元に戻す |
 | `?` | すべてのキー |
 | `q` | 終了 |
+
+エディタの横の狭い画面では、レーンを1つずつ表示します。マージ数の色は本数とともに変わり、500本で虹色になります。
+
+<img src="https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/narrow.gif" width="420" alt="狭い画面で英語表示のprlane。レーンを順に見ていき、今月500本目のマージを迎える">
 
 prlaneはGitHubを読むだけです。マージ、コメント、PRの変更はしません。
 

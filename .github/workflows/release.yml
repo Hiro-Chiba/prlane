@@ -97,7 +97,7 @@ jobs:
           test "$TAG" = "v$version"
           grep -E "^## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md
           # Both READMEs show it.
-          test -s assets/demo.gif
+          test -s assets/demo.gif && test -s assets/narrow.gif
           git merge-base --is-ancestor HEAD origin/main
           # The first version is published by hand, because trusted publishing
           # needs an existing crate. Its tag only adds the GitHub Release.
