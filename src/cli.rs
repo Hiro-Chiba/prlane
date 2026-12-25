@@ -156,7 +156,7 @@ pub fn main() -> ExitCode {
 }
 
 fn fail(message: &str) -> ExitCode {
-    let _ = writeln!(std::io::stderr(), "prlane: {message}");
+    let _ = writeln!(std::io::stderr(), "prlane: {}", text::clean_lines(message));
     ExitCode::FAILURE
 }
 
@@ -189,7 +189,10 @@ fn status(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
     };
     let r = status::answer(paths, &ask, l, text::now());
     print(&r.out);
-    let _ = std::io::stderr().write_all(r.err.as_bytes());
+    // Repeats what was asked for, such as the name of a branch by others.
+    if !r.err.is_empty() {
+        let _ = writeln!(std::io::stderr(), "{}", text::clean_lines(&r.err));
+    }
     ExitCode::from(r.code)
 }
 

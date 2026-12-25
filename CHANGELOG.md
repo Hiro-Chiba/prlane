@@ -1,34 +1,45 @@
 # Changelog
 
-Notable changes to prlane are recorded here.
+Notable changes to prlane are recorded here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.1.1] - 2026-12-26
+
+prlane 0.1.1 lets coding agents work on review comments from the local copy, makes the details of a pull request easier to read, and moves more smoothly. It also closes several low severity issues from a security review. The first start fetches the board once more, because the saved files have a new format. Close every window of 0.1.0 before you start it.
+
+### Security
+
+- Names of repositories and accounts, commit ids, and error messages are cleaned before they are saved or printed. A hostile GitHub Enterprise server, a copied config file, or the name of a branch could send control characters to the terminal, for example to change its title. GitHub does not allow such names for repositories and accounts.
+- A GitHub Enterprise server can no longer keep prlane loading pages without an end, or make it wait for longer than two hours.
+- `PRLANE_FAKE_API`, which is for tests, accepts only addresses on this computer. The login was never sent there.
+- The release workflow no longer runs code of dependencies with the right to publish.
 
 ### Added
 
 - The details show every comment in full, and below them what was answered, resolved, or only said. `n` and `N` go from comment to comment, and `Space`, `b`, `g`, and `G` scroll further.
-- `prlane status --json` with one pull request brings everything needed to work on it: the description, every open comment in full with its thread and code, and links to failed checks. `--history` adds what was answered or resolved. The list has the address of each pull request.
+- `prlane status --json REPO#NUMBER` gives everything needed to work on a pull request, namely the description, every open comment in full with its thread and code, and links to failed checks. `--history` adds what was answered or resolved. The list now has the address of each pull request.
 - `prlane skill` prints a skill that teaches coding agents to look here before they ask GitHub.
-- `d` settles follow-ups in the details as well, where they can be read.
-- The details name the lane, and not only by color.
+- `d` marks follow-ups as done in the details too, where you read them.
+- The details name the lane in words, not only by color.
 
 ### Changed
 
 - The details begin with the state and the reviews, and end with the address.
-- Excerpts of comments begin and end with a sentence, and words are no longer broken at the end of a line.
-- Excerpts leave out the signature of a coding agent.
-- The big number stands still while something other than the board is open.
+- Excerpts of comments begin and end with a whole sentence where possible, leave out the signature of a coding agent, and no longer break a word at the end of a line.
+- Cards slide at up to 120 frames a second instead of 60, the big number rolls at 60 instead of 30, and the rainbow flows at 30 instead of 10. While something moves, this takes more of the processor, in the demo with the rainbow 3.0% of a core of an Apple M4 instead of 1.4%.
+- The big number stands still while the details, the help, or the list of repositories is open.
 - The footer of the board says that `j` and `k` choose a card.
 
 ### Fixed
 
-- `Ctrl+Z` and `fg` bring the board back instead of ending it with an error.
-- Settings, holds, and finished follow-ups changed in one window show in the others, and a board no longer overwrites settings changed elsewhere.
-- A lasting notice no longer hides the names of the lanes in small windows.
-- After a failed write, such as on a full disk, the saved board is written again before it counts as fresh.
-- Scrolling past the end of the details no longer has to be taken back.
-- The details no longer count hidden lines as if they were comments.
-- The repository of a card that just moved is easier to read.
+- `Ctrl+Z` and `fg` bring the board back. It used to end with an error.
+- Settings, holds, and finished follow-ups changed in one window show up in the others, and a window no longer overwrites settings that were changed elsewhere.
+- A notice that stays, such as one about the network, no longer hides the names of the lanes in small windows.
+- After a failed save, such as on a full disk, the board is saved again before it counts as fresh.
+- Scrolling stops at the end of the details. Extra key presses used to be counted, and you had to scroll back through them.
+- The details no longer show the number of hidden lines as if they were comments.
+- The repository name on a card that just moved has enough contrast.
 
 ## [0.1.0] - 2026-12-26
 
@@ -46,3 +57,7 @@ First release.
 - `prlane watch` keeps the data fresh without a screen, and any number of windows share one fetcher.
 - Repositories can be excluded, and pull requests put on hold.
 - English and Japanese.
+
+[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/Hiro-Chiba/prlane/releases/tag/v0.1.0
