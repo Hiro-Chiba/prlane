@@ -132,6 +132,9 @@ pub struct Board {
     pub version: u32,
     pub host: String,
     pub viewer: String,
+    /// The organizations of the viewer. Asked for only when the board is limited to them.
+    #[serde(default)]
+    pub organizations: Option<Vec<String>>,
     /// Merged this month, and when the month began.
     pub month_merged: u32,
     pub month_start: Ts,

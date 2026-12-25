@@ -20,6 +20,7 @@ def user(name):
 
 class FakeGithub:
     def __init__(self, count=3, month=41):
+        self.organizations = ["example"]
         self.prs, self.details, self.calls = {}, {}, []
         self.mode, self.delay = "ok", 0.0
         self.month, self.points = month, 0
@@ -117,9 +118,13 @@ class FakeGithub:
             "pageInfo": {"hasNextPage": False, "endCursor": None},
             "nodes": [p for p in self.prs.values() if p["state"] == state][:v.get("first", 100)]}
         nodes = lambda table: [table.get(i) for i in v["ids"]]
-        if name == "List":
+        if name == "Organizations":
+            data = {"viewer": {**user("you"), "organizations": {
+                "nodes": [{"login": o} for o in self.organizations]}}}
+        elif name == "List":
+            only = re.findall(r"org:(\S+)", v["month"])
             data = {"viewer": user("you"), "open": page("OPEN"), "merged": page("MERGED"),
-                    "month": {"issueCount": self.month}}
+                    "month": {"issueCount": 12 if only else self.month}}
         elif name == "Probe":
             data = {"nodes": nodes(self.prs)}
         elif name == "Detail":

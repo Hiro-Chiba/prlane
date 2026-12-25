@@ -25,6 +25,11 @@ macro_rules! light {
     };
 }
 
+/// The first 100 are enough. Hardly anybody belongs to more.
+pub const ORGANIZATIONS: &str = "query Organizations { viewer { login \
+     organizations(first: 100) { nodes { login } } } \
+     rateLimit { cost limit remaining resetAt } }";
+
 pub const LIST: &str = concat!(
     "query List($open: String!, $merged: String!, $month: String!, $first: Int!) { \
      viewer { login } \
@@ -140,6 +145,25 @@ pub struct SearchPage {
 pub struct Viewer {
     #[serde(deserialize_with = "de_clean")]
     pub login: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationsData {
+    pub viewer: Member,
+    pub rate_limit: Option<RateLimit>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Member {
+    #[serde(deserialize_with = "de_clean")]
+    pub login: String,
+    pub organizations: Organizations,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Organizations {
+    pub nodes: Vec<Option<Viewer>>,
 }
 
 #[derive(Debug, Deserialize)]

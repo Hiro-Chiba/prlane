@@ -24,6 +24,8 @@ pub struct Config {
     pub list_seconds: u32,
     /// Repositories to leave out, as `owner/name`.
     pub exclude: Vec<String>,
+    /// Leave out what does not belong to an organization of yours.
+    pub organizations_only: bool,
     /// Slide cards to their new place when the board changes.
     pub animation: bool,
     /// Space between cards.
@@ -79,6 +81,7 @@ impl Default for Config {
             watch_seconds: MIN_WATCH_SECS,
             list_seconds: 30,
             exclude: Vec::new(),
+            organizations_only: false,
             animation: true,
             density: Density::Auto,
             mouse: true,
@@ -105,12 +108,19 @@ impl Default for Config {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scope {
     pub exclude: Vec<String>,
+    /// Only repositories of these organizations. Never empty.
+    pub owners: Option<Vec<String>>,
 }
 
 impl Scope {
     pub fn includes(&self, repo: &str) -> bool {
-        !self.exclude.iter().any(|r| r.eq_ignore_ascii_case(repo))
+        let owner = repo.split('/').next().unwrap_or_default();
+        !listed(&self.exclude, repo) && self.owners.as_ref().is_none_or(|o| listed(o, owner))
     }
+}
+
+fn listed(names: &[String], name: &str) -> bool {
+    names.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
 /// How to read what GitHub returned.
@@ -249,7 +259,7 @@ impl Config {
     }
 
     pub fn exclude(&mut self, repo: &str) {
-        if self.scope().includes(repo) {
+        if !self.excludes(repo) {
             self.exclude.push(repo.to_owned());
             self.exclude.sort_by_key(|r| r.to_lowercase());
         }
@@ -259,9 +269,17 @@ impl Config {
         self.exclude.retain(|r| !r.eq_ignore_ascii_case(repo));
     }
 
-    pub fn scope(&self) -> Scope {
+    pub fn excludes(&self, repo: &str) -> bool {
+        listed(&self.exclude, repo)
+    }
+
+    /// Without any organization, or before they are known, everything is shown
+    /// rather than an empty board.
+    pub fn scope(&self, organizations: Option<&[String]>) -> Scope {
+        let owners = organizations.filter(|o| self.organizations_only && !o.is_empty());
         Scope {
             exclude: self.exclude.clone(),
+            owners: owners.map(<[String]>::to_vec),
         }
     }
 
@@ -348,9 +366,9 @@ mod tests {
         c.exclude("Example/Old");
         c.exclude("example/old");
         assert_eq!(c.exclude, ["Example/Old"]);
-        assert!(!c.scope().includes("example/OLD"));
+        assert!(!c.scope(None).includes("example/OLD"));
         c.include("example/old");
-        assert!(c.scope().includes("example/old"));
+        assert!(c.scope(None).includes("example/old"));
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::pace::{Pace, Quota};
 use crate::query::{self, *};
 use crate::store::Store;
 use crate::talk::{self, Talk};
-use crate::text::{Ts, day_start, iso, month_start};
+use crate::text::{HOUR, Ts, day_start, iso, month_start};
 use crate::ui_labels::Labels;
 use serde_json::json;
 use std::collections::HashSet;
@@ -27,6 +27,7 @@ const REFRESH_CHECKS_SECS: i64 = 300;
 /// Before trying again when the details of a pull request cannot be read.
 const BROKEN_SECS: i64 = 300;
 /// GitHub limits how much a search can exclude. The rest is dropped here.
+const REFRESH_ORGANIZATIONS_SECS: i64 = HOUR;
 const MAX_EXCLUDES_IN_QUERY: usize = 5;
 const MIN_PAGE: usize = 10;
 /// A search gives at most 1,000 results, and there are two of them.
@@ -42,6 +43,7 @@ pub enum Step {
 
 #[derive(Clone, Debug)]
 enum Job {
+    Organizations,
     List,
     Page {
         q: String,
@@ -69,12 +71,14 @@ pub struct Engine<T> {
     net: T,
     store: Store,
     scope: Scope,
+    organizations_only: bool,
     rules: Rules,
     labels: &'static Labels,
     pace: Pace,
     pub pulse: Pulse,
     next_watch: Ts,
     next_list: Ts,
+    next_organizations: Ts,
     /// After a failure, ask nothing before this.
     hold_until: Ts,
     more: Vec<More>,
@@ -97,8 +101,9 @@ pub struct Engine<T> {
 
 impl<T: Transport> Engine<T> {
     pub fn new(net: T, host: &str, cfg: &Config, previous: Option<(Board, Pulse)>) -> Self {
-        let scope = cfg.scope();
         let (board, pulse) = previous.unzip();
+        let known = board.as_ref().and_then(|b| b.organizations.as_deref());
+        let scope = cfg.scope(known);
         let store = Store::new(host, board, &scope);
         let fetched_at = if store.board.prs.is_empty() {
             0
@@ -109,6 +114,7 @@ impl<T: Transport> Engine<T> {
             net,
             store,
             scope,
+            organizations_only: cfg.organizations_only,
             rules: cfg.rules(),
             labels: cfg.labels(),
             pace: Pace::new(cfg.watch_seconds, cfg.list_seconds),
@@ -120,6 +126,7 @@ impl<T: Transport> Engine<T> {
             },
             next_watch: 0,
             next_list: 0,
+            next_organizations: 0,
             hold_until: 0,
             more: Vec::new(),
             probing: Vec::new(),
@@ -149,20 +156,19 @@ impl<T: Transport> Engine<T> {
     /// Refresh now. Does not skip the wait after a failure or for the quota.
     pub fn refresh(&mut self) {
         self.next_list = 0;
+        self.next_organizations = 0;
         self.next_watch = 0;
     }
 
     /// Takes over changed settings without starting from scratch.
     pub fn reconfigure(&mut self, cfg: &Config) {
-        self.scope = cfg.scope();
+        self.scope = cfg.scope(self.store.board.organizations.as_deref());
+        self.organizations_only = cfg.organizations_only;
         self.rules = cfg.rules();
         self.labels = cfg.labels();
         self.pace.watch_secs = cfg.watch_seconds;
         self.pace.list_secs = cfg.list_seconds;
-        let scope = &self.scope;
-        let before = self.store.board.prs.len();
-        self.store.board.prs.retain(|p| scope.includes(&p.repo));
-        self.dirty |= before != self.store.board.prs.len();
+        self.leave_out();
         // Read every pull request again under the new rules.
         for p in &mut self.store.board.prs {
             p.detail_at = 0;
@@ -174,6 +180,7 @@ impl<T: Transport> Engine<T> {
         // The clock went back a long way, so plan again.
         if now + 5 < self.last_now {
             self.next_list = now;
+            self.next_organizations = now;
             self.next_watch = now;
             self.hold_until = now;
         }
@@ -205,6 +212,13 @@ impl<T: Transport> Engine<T> {
         }
         self.dirty |= before != self.store.board;
         Step::Worked
+    }
+
+    fn leave_out(&mut self) {
+        let scope = &self.scope;
+        let before = self.store.board.prs.len();
+        self.store.board.prs.retain(|p| scope.includes(&p.repo));
+        self.dirty |= before != self.store.board.prs.len();
     }
 
     /// Picks the next query from the state of the board, so a failure loses nothing.
@@ -247,6 +261,10 @@ impl<T: Transport> Engine<T> {
         }
         if let Some(ids) = self.probing.pop() {
             return Some(Job::Probe(ids));
+        }
+        // Before the list, because its search names them.
+        if self.organizations_only && now >= self.next_organizations {
+            return Some(Job::Organizations);
         }
         if now >= self.next_list {
             return Some(Job::List);
@@ -299,6 +317,7 @@ impl<T: Transport> Engine<T> {
 
     fn run(&mut self, job: &Job, now: Ts) -> Result<(), FetchError> {
         match job {
+            Job::Organizations => self.organizations(now),
             Job::List => self.list(now),
             Job::Page { q, after, merged } => {
                 let r: Reply<PageData> = self.net.send(
@@ -352,19 +371,46 @@ impl<T: Transport> Engine<T> {
         }
     }
 
+    fn organizations(&mut self, now: Ts) -> Result<(), FetchError> {
+        let r: Reply<OrganizationsData> = self.net.send(query::ORGANIZATIONS, json!({}))?;
+        self.account(r.data.rate_limit.as_ref(), true);
+        let me = r.data.viewer;
+        self.store.set_viewer(&me.login);
+        let mut names: Vec<String> = me
+            .organizations
+            .nodes
+            .into_iter()
+            .flatten()
+            .map(|o| o.login)
+            .collect();
+        // They end up inside a search.
+        names.retain(|n| valid_repo(&format!("{n}/x")));
+        self.scope.owners = Some(names.clone()).filter(|n| !n.is_empty());
+        self.dirty |= self.store.board.organizations.as_ref() != Some(&names);
+        self.store.board.organizations = Some(names);
+        self.leave_out();
+        self.next_organizations = now + REFRESH_ORGANIZATIONS_SECS;
+        Ok(())
+    }
+
     fn list(&mut self, now: Ts) -> Result<(), FetchError> {
         let month = month_start(now);
-        let mut skip = String::new();
+        let mut limits = String::new();
         for r in self.scope.exclude.iter().take(MAX_EXCLUDES_IN_QUERY) {
-            skip.push_str(" -repo:");
-            skip.push_str(r);
+            limits.push_str(" -repo:");
+            limits.push_str(r);
         }
-        let open = format!("is:pr is:open archived:false author:@me sort:updated-desc{skip}");
+        // Several of them mean any of them.
+        for o in self.scope.owners.iter().flatten() {
+            limits.push_str(" org:");
+            limits.push_str(o);
+        }
+        let open = format!("is:pr is:open archived:false author:@me sort:updated-desc{limits}");
         let merged = format!(
-            "is:pr is:merged author:@me merged:>={} sort:updated-desc{skip}",
+            "is:pr is:merged author:@me merged:>={} sort:updated-desc{limits}",
             iso(day_start(now))
         );
-        let month_q = format!("is:pr is:merged author:@me merged:>={}{skip}", iso(month));
+        let month_q = format!("is:pr is:merged author:@me merged:>={}{limits}", iso(month));
         self.seen_at = now;
         let r: Reply<ListData> = self.net.send(
             query::LIST,
@@ -490,6 +536,7 @@ impl<T: Transport> Engine<T> {
                     }
                 }
                 Job::Probe(ids) => self.probe = (ids.len() / 2).max(1),
+                Job::Organizations => {}
                 Job::List | Job::Page { .. } => self.page = (self.page / 2).max(MIN_PAGE),
             },
             FetchError::Limited { until: u, wait } => {
@@ -541,6 +588,9 @@ pub mod tests {
     /// Answers like GitHub would, from a small table of pull requests.
     #[derive(Default)]
     struct Fake {
+        organizations: Vec<&'static str>,
+        /// The searches of the last list.
+        searches: Vec<String>,
         /// Always tells of one more page.
         endless: bool,
         prs: BTreeMap<u32, (Value, Value)>,
@@ -616,7 +666,7 @@ pub mod tests {
             query: &'static str,
             v: Value,
         ) -> Result<Reply<T>, FetchError> {
-            let name = query[6..].split('(').next().unwrap().to_owned();
+            let name = query[6..].split(['(', ' ']).next().unwrap().to_owned();
             let ids: Vec<u32> = v["ids"]
                 .as_array()
                 .into_iter()
@@ -643,9 +693,16 @@ pub mod tests {
                     .collect()
             };
             let mut data = match name.as_str() {
-                "List" => json!({
+                "Organizations" => json!({"viewer": {"login": "me", "organizations": {
+                    "nodes": self.organizations.iter().map(|o| json!({"login": o})).collect::<Vec<_>>()}}}),
+                "List" => {
+                    self.searches = ["open", "merged", "month"]
+                        .map(|k| v[k].as_str().unwrap().to_owned())
+                        .to_vec();
+                    json!({
                     "viewer": {"login": "me"}, "open": self.page("OPEN", first, 0),
-                    "merged": self.page("MERGED", first, 0), "month": {"issueCount": 7}}),
+                    "merged": self.page("MERGED", first, 0), "month": {"issueCount": 7}})
+                }
                 "Page" => {
                     let want = if v["q"].as_str().unwrap().contains("is:open") {
                         "OPEN"
@@ -836,6 +893,48 @@ pub mod tests {
         let mut e = engine(&mut f);
         settle(&mut e, T0);
         assert_eq!(e.board().prs.len(), 1);
+    }
+
+    fn only_organizations() -> Config {
+        Config {
+            organizations_only: true,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn the_board_can_be_limited_to_organizations() {
+        let mut f = fake(3);
+        f.organizations = vec!["Acme", "bad name org:x"];
+        f.light(1)["repository"]["nameWithOwner"] = json!("acme/web");
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        assert_eq!(e.board().prs.len(), 3);
+        assert_eq!(e.board().organizations, None, "not asked without need");
+        e.reconfigure(&only_organizations());
+        settle(&mut e, T0 + 60);
+        assert_eq!(e.board().prs.len(), 1);
+        assert_eq!(e.board().organizations, Some(vec!["Acme".to_owned()]));
+        assert!(e.net.searches.iter().all(|q| q.ends_with(" org:Acme")));
+        // And back.
+        e.reconfigure(&Config::default());
+        settle(&mut e, T0 + 120);
+        assert_eq!(e.board().prs.len(), 3);
+        assert!(e.net.searches.iter().all(|q| !q.contains("org:")));
+    }
+
+    #[test]
+    fn without_an_organization_everything_stays() {
+        let mut f = fake(3);
+        let mut e = Engine::new(&mut f, "github.com", &only_organizations(), None);
+        settle(&mut e, T0);
+        assert_eq!(e.board().prs.len(), 3);
+        assert_eq!(e.board().organizations, Some(vec![]));
+        assert_eq!(e.net.count("Organizations"), 1);
+        settle(&mut e, T0 + 60);
+        assert_eq!(e.net.count("Organizations"), 1, "not with every list");
+        settle(&mut e, T0 + HOUR + 60);
+        assert_eq!(e.net.count("Organizations"), 2);
     }
 
     /// Around the sizes of a page and of a query.
