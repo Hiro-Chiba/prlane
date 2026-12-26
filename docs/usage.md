@@ -27,7 +27,7 @@ Extract it and run `./prlane`, or `.\prlane.exe` in PowerShell.
 
 ## The board
 
-The big number is what you merged this month. The corner shows when the data was last checked, and turns yellow or red when something is late or wrong. If the connection drops, the last board stays.
+The big number is what you merged this month, and the gray one beside it is how many pull requests are open in the first three lanes. Where there is no room, the open ones are counted in words. The corner shows when the data was last checked, and turns yellow or red when something is late or wrong. If the connection drops, the last board stays.
 
 A card shows the repository, the number and title, and why it is where it is. Within a lane, the longest wait comes first, so whoever has waited longest for you is at the top. Drafts and parked cards sit at the bottom. The lane of merged pull requests starts with the newest.
 
@@ -66,11 +66,11 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 | `r` | Refresh now |
 | `q` | Quit |
 
-**Details.** The frame names the lane, and the rows below the title say what matters first: the state, the reviews, failed checks, and the branch. Then come the comments that wait for you, in full, and follow-ups. Below "Earlier" is what was answered, resolved, or only said, with the newest on top and each thread from its beginning. The address is at the end. `n` and `N` go to the next and the previous comment, `Space` and `b` turn a page, `g` and `G` go to the start and the end, and `2/6` on the frame means the second of six comments. What happened earlier does not change the lane. The newest 30 threads (100 when there are more), 50 reviews, and 30 other comments are read, and a line says how many more are on GitHub. The big number stands still while details are open.
+**Details.** The frame names the lane, and the rows below the title say what matters first: the state, the reviews, failed checks, and the branch. Then come the comments that wait for you, in full, and follow-ups. Below "Earlier" is what was answered, resolved, or only said, with the newest on top and each thread from its beginning. The address is at the end. Up to three lines of the code stand above a comment that waits for you. `n` and `N` go to the next and the previous failed check or comment and mark it, and `o` then opens that one. When nothing is marked, `o` opens the pull request. A failed check of a service outside GitHub opens the list of checks on GitHub. `h` and `l` go to the other cards of the lane. `Space` and `b` turn a page, `g` and `G` go to the start and the end, and `2/6` on the frame means the second of six places that `n` goes to. What happened earlier does not change the lane. The newest 30 threads (100 when there are more), 50 reviews, and 30 other comments are read, and a line says how many more are on GitHub. The big number stands still while details are open.
 
 **Long lanes.** `↓6` on the frame means six more below, and the bright part of the right side shows where you are. The lane in use has a bold name and a thick top.
 
-**Mouse.** A click on the underlined number or the title opens the pull request, and a click elsewhere on a card chooses it. In the details, the address and each comment open their own place. While the board reads the mouse, select text with `Option` held down in iTerm2, `Fn` in Terminal on a Mac, and `Shift` in most others. `prlane config --mouse off` gives the mouse back to the terminal.
+**Mouse.** A click on the underlined number or the title opens the pull request, and a click elsewhere on a card chooses it. In the details, the address, each failed check, and each comment open their own place. While the board reads the mouse, select text with `Option` held down in iTerm2, `Fn` in Terminal on a Mac, and `Shift` in most others. `prlane config --mouse off` gives the mouse back to the terminal.
 
 **The big number.** It rolls like an old clock when a merge is added, and its color tells how many there are this month: green, blue from 30, purple from 100, gold from 300, and a flowing rainbow from 500. The rainbow rests while another window is in use. `prlane config --animation off` stops all movement. `prlane demo` shows every color in turn, and `prlane demo --merged 499` begins at a number of your choice.
 

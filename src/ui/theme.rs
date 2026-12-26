@@ -27,6 +27,8 @@ pub const NUMBER_GREEN: Rgb = GREEN.0;
 pub const NUMBER_BLUE: Rgb = BLUE.0;
 pub const NUMBER_PURPLE: Rgb = (200, 162, 255);
 pub const NUMBER_GOLD: Rgb = (255, 200, 80);
+/// The one beside it, which stays in the background.
+pub const NUMBER_GRAY: Rgb = (140, 140, 140);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Depth {

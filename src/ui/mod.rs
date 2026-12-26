@@ -368,8 +368,9 @@ fn suspend(_: &mut DefaultTerminal, _: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Only a pull request, or a place on its page, on the host in use.
-fn is_pull_request(url: &str, host: &str) -> bool {
+/// Only a pull request, a place on its page, or a run of its checks, on the
+/// host in use.
+fn can_open(url: &str, host: &str) -> bool {
     let plain = |s: &str, more: &str| {
         !s.is_empty()
             && s.chars()
@@ -385,13 +386,23 @@ fn is_pull_request(url: &str, host: &str) -> bool {
     let (path, place) = path.split_once('#').unwrap_or((path, "x"));
     let parts: Vec<&str> = path.split('/').collect();
     plain(place, "-_")
-        && matches!(parts[..], [owner, repo, "pull", n]
-            if plain(owner, "-_") && plain(repo, "-_.") && n.parse::<u32>().is_ok())
+        && match parts[..] {
+            [owner, repo, ref rest @ ..] if plain(owner, "-_") && plain(repo, "-_.") => {
+                let number = |n: &str| n.parse::<u64>().is_ok();
+                match *rest {
+                    ["pull", n] | ["pull", n, "checks"] | ["runs", n] => number(n),
+                    ["actions", "runs", n] => number(n),
+                    ["actions", "runs", n, "job", job] => number(n) && number(job),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
 }
 
 /// Hands the address of a pull request, and nothing else, to the system.
 fn open(url: &str, host: &str) -> Result<(), String> {
-    if !is_pull_request(url, host) {
+    if !can_open(url, host) {
         return Err(url.to_owned());
     }
     let programs: &[&[&str]] = if cfg!(target_os = "macos") {
@@ -423,8 +434,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_pull_requests_open() {
-        let ok = |u: &str| is_pull_request(u, "github.com");
+    fn only_pull_requests_and_their_checks_open() {
+        let ok = |u: &str| can_open(u, "github.com");
         assert!(ok("https://github.com/example/web-app/pull/142"));
         assert!(ok(
             "https://github.com/example/web.app/pull/1#discussion_r12"
@@ -432,7 +443,20 @@ mod tests {
         assert!(ok(
             "https://github.com/example/a/pull/1#pullrequestreview-9"
         ));
+        for checks in [
+            "pull/1/checks",
+            "runs/52000000000",
+            "actions/runs/52000000000",
+            "actions/runs/52000000000/job/152000000000",
+        ] {
+            assert!(ok(&format!("https://github.com/a/b/{checks}")), "{checks}");
+        }
         for bad in [
+            "https://ci.example/a/b/runs/1",
+            "https://github.com/a/b/actions/runs/1/job/x",
+            "https://github.com/a/b/actions/runs/1/job/1/../../../../../settings",
+            "https://github.com/a/b/actions/workflows/ci.yml",
+            "https://github.com/a/b/runs/1?x=$(id)",
             "http://github.com/example/web-app/pull/142",
             "https://github.com.evil.example/a/b/pull/1",
             "https://evil.example/https://github.com/a/b/pull/1",
@@ -446,7 +470,7 @@ mod tests {
         ] {
             assert!(!ok(bad), "{bad}");
         }
-        assert!(is_pull_request(
+        assert!(can_open(
             "https://git.example.jp/a/b/pull/1",
             "git.example.jp"
         ));

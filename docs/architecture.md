@@ -107,7 +107,7 @@ A rainbow never stands still, which breaks the rule that a resting board draws n
 
 ### Details
 
-The details answer "what do I do now?", so the state and the reviews come first and the address, which `o` opens anyway, comes last. The lane is named in the frame, because its color alone does not reach people who see red, yellow, and green alike. Headings are bold and not colored, since each color stands for a lane.
+The details answer "what do I do now?", so the state and the reviews come first and the address, which `o` opens unless a comment or failed check is marked, comes last. The lane is named in the frame, because its color alone does not reach people who see red, yellow, and green alike. Headings are bold and not colored, since each color stands for a lane.
 
 Excerpts begin and end with a sentence where one is near, leave out the signature of a coding agent, and are at most 80 cells wide, so that the eye finds the next line. Nothing moves while they are read.
 

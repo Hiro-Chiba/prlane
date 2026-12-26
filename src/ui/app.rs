@@ -1,5 +1,6 @@
 //! What the screen knows and how keys change it. No drawing, no terminal.
 
+use crate::classify::Column;
 use crate::config::{Config, Density, Scope};
 use crate::files::{Done, Hold, Local};
 use crate::model::{Board, Pr, Pulse};
@@ -8,6 +9,7 @@ use crate::talk::Talk;
 use crate::text::Ts;
 use crate::ui::motion::Motion;
 use crate::ui::number::Number;
+use crate::ui::theme::NUMBER_GRAY;
 use crate::ui::theme::Theme;
 use crate::ui_labels::Labels;
 use crate::view::{self, Columns};
@@ -35,6 +37,8 @@ pub enum Mode {
     Detail {
         id: String,
         top: usize,
+        /// The comment or failed check that was gone to, which `o` opens.
+        at: Option<usize>,
     },
     Help,
     Repos {
@@ -146,6 +150,8 @@ pub struct App {
     pub message: Option<(String, Ts)>,
     pub motion: Motion,
     pub number: Number,
+    /// How many are open, beside the merged ones.
+    pub open: Number,
     /// Whether this window is the one in use. Terminals that do not tell
     /// leave it at yes.
     pub focused: bool,
@@ -156,7 +162,7 @@ pub struct App {
     /// none to read.
     pub talk: Option<(String, Option<Talk>)>,
     /// Where each comment begins in the details, and how many lines fit.
-    pub anchors: Vec<usize>,
+    pub anchors: Vec<(usize, Option<String>)>,
     pub page: usize,
 }
 
@@ -184,6 +190,7 @@ impl App {
             message: None,
             motion: Motion::default(),
             number: Number::default(),
+            open: Number::plain(NUMBER_GRAY),
             focused: true,
             slide: false,
             last_excluded: None,
@@ -306,6 +313,14 @@ impl App {
         }
     }
 
+    /// Cards in the lanes of open pull requests. `None` while they come in
+    /// parts, since a number that counts them up tells nothing.
+    pub fn open_count(&self) -> Option<usize> {
+        let open = (0..4).filter(|&c| c != Column::Merged.index());
+        let known = !self.board.viewer.is_empty() && !self.filling;
+        known.then(|| open.map(|c| self.cols[c].len()).sum())
+    }
+
     pub fn row(&self, col: usize) -> usize {
         self.row[col]
     }
@@ -343,7 +358,11 @@ impl App {
 
     /// How long the frame drawn at `ms` may stay, while something moves.
     pub fn frame_ms(&self, ms: u64) -> Option<u64> {
-        let next = [self.motion.next_step(ms), self.number.frame_ms(ms)];
+        let next = [
+            self.motion.next_step(ms),
+            self.number.frame_ms(ms),
+            self.open.frame_ms(ms),
+        ];
         next.into_iter().flatten().min()
     }
 
@@ -421,45 +440,69 @@ impl App {
                 }
                 _ => None,
             },
-            Mode::Detail { id, top } => match k.code {
+            Mode::Detail { id, top, at } => match k.code {
                 KeyCode::Char('j') | KeyCode::Down => {
-                    *top = top.saturating_add(1);
+                    (*top, *at) = (top.saturating_add(1), None);
                     None
                 }
                 KeyCode::Char('k') | KeyCode::Up => {
-                    *top = top.saturating_sub(1);
+                    (*top, *at) = (top.saturating_sub(1), None);
                     None
                 }
                 // One line stays, to find the place again.
                 KeyCode::Char(' ') | KeyCode::PageDown => {
-                    *top = top.saturating_add(self.page.saturating_sub(1).max(1));
+                    let page = self.page.saturating_sub(1).max(1);
+                    (*top, *at) = (top.saturating_add(page), None);
                     None
                 }
                 KeyCode::Char('b') | KeyCode::PageUp => {
-                    *top = top.saturating_sub(self.page.saturating_sub(1).max(1));
+                    let page = self.page.saturating_sub(1).max(1);
+                    (*top, *at) = (top.saturating_sub(page), None);
                     None
                 }
                 KeyCode::Char('g') | KeyCode::Home => {
-                    *top = 0;
+                    (*top, *at) = (0, None);
                     None
                 }
                 KeyCode::Char('G') | KeyCode::End => {
-                    *top = usize::MAX;
+                    (*top, *at) = (usize::MAX, None);
                     None
                 }
                 KeyCode::Char('n') => {
-                    if let Some(at) = self.anchors.iter().find(|at| **at > *top) {
-                        *top = *at;
+                    let next = match *at {
+                        Some(i) => Some(i + 1),
+                        None if *top == 0 => Some(0),
+                        None => self.anchors.iter().position(|(line, _)| line > top),
+                    };
+                    if let Some((i, (line, _))) = next.and_then(|i| Some((i, self.anchors.get(i)?)))
+                    {
+                        (*top, *at) = (*line, Some(i));
                     }
                     None
                 }
                 KeyCode::Char('N') => {
-                    *top = *self.anchors.iter().rfind(|at| **at < *top).unwrap_or(&0);
+                    let before = match *at {
+                        Some(i) => i.checked_sub(1),
+                        None => self.anchors.iter().rposition(|(line, _)| line < top),
+                    };
+                    *top = before.map_or(0, |i| self.anchors[i].0);
+                    *at = before;
                     None
                 }
                 KeyCode::Char('o') => {
+                    let chosen = at.and_then(|i| self.anchors.get(i)?.1.clone());
                     let pr = self.board.prs.iter().find(|p| p.id == *id);
-                    pr.map(|p| Action::Open(p.url.clone()))
+                    chosen.or(pr.map(|p| p.url.clone())).map(Action::Open)
+                }
+                KeyCode::Char('l') | KeyCode::Right => {
+                    let id = id.clone();
+                    self.turn_to(&id, 1);
+                    None
+                }
+                KeyCode::Char('h') | KeyCode::Left => {
+                    let id = id.clone();
+                    self.turn_to(&id, -1);
+                    None
                 }
                 KeyCode::Char('d') => {
                     let id = id.clone();
@@ -493,7 +536,11 @@ impl App {
             KeyCode::Char('G') | KeyCode::End => self.go(usize::MAX),
             KeyCode::Enter => {
                 let id = self.current()?.id.clone();
-                self.mode = Mode::Detail { id, top: 0 };
+                self.mode = Mode::Detail {
+                    id,
+                    top: 0,
+                    at: None,
+                };
             }
             KeyCode::Char('?') => self.mode = Mode::Help,
             KeyCode::Char('o') => return self.current().map(|p| Action::Open(p.url.clone())),
@@ -628,7 +675,8 @@ impl App {
         }
         self.wheeled_at = ms;
         match &mut self.mode {
-            Mode::Detail { top, .. } => {
+            Mode::Detail { top, at, .. } => {
+                *at = None;
                 *top = if down {
                     *top + 1
                 } else {
@@ -654,6 +702,23 @@ impl App {
             _ => {}
         }
         None
+    }
+
+    /// The details of the next or the last card in the lane of this one.
+    fn turn_to(&mut self, id: &str, by: isize) {
+        self.choose(id);
+        let row = self.row[self.col].checked_add_signed(by);
+        let Some(row) = row.filter(|r| *r < self.cols[self.col].len()) else {
+            return;
+        };
+        self.go(row);
+        if let Some(id) = self.current().map(|p| p.id.clone()) {
+            self.mode = Mode::Detail {
+                id,
+                top: 0,
+                at: None,
+            };
+        }
     }
 
     fn choose(&mut self, id: &str) {
