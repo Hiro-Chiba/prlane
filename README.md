@@ -9,11 +9,19 @@
 
 **Your pull requests, each in its lane.**
 
-![prlane: reading comments, cards that slide to their next lane, hiding a repository, and settling a follow-up](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
+![prlane: reading review comments beside their code, cards that slide to their next lane, the 100th merge of the month, and a failed check](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
 
-A terminal kanban board for your own GitHub pull requests. It checks every five seconds, and cards slide to their new lane when something changes.
+A terminal kanban board for your own GitHub pull requests. It shows what waits for you, what waits for others, and what you can merge now.
 
 [日本語](README_ja.md) · [Download](https://github.com/Hiro-Chiba/prlane/releases/latest) · [User guide](docs/usage.md)
+
+## Highlights
+
+- **Every card says what to do next.** Answer two comments, fix a check, ask for a review, or merge.
+- **It stays up to date.** prlane checks every five seconds, and cards slide to their new lane.
+- **Comments come with their code.** Read whole threads in the terminal, and press `o` to open the one you are at on GitHub.
+- **Scripts and coding agents can read it too.** `prlane status --json` answers at once and asks GitHub nothing.
+- **It only reads.** prlane never merges, comments, or changes a pull request.
 
 ## Install
 
@@ -28,8 +36,8 @@ prlane uses the login of the [GitHub CLI](https://cli.github.com), so run `gh au
 ## Usage
 
 ```bash
+prlane demo            # Try it with made-up data, no login needed
 prlane                 # Open the board
-prlane demo            # Try it with made-up data
 prlane watch           # Keep the data fresh without a screen
 prlane status --json   # Read the saved board from a script
 ```
@@ -44,22 +52,23 @@ prlane status --json   # Read the saved board from a script
 | Key | Action |
 | --- | --- |
 | `h` `j` `k` `l` / arrows / wheel | Move |
-| `Enter` | Show details |
+| `Enter` | Show details, `Esc` to go back |
+| `n` / `N` | In the details, next or previous comment or failed check |
 | `o` / click on a title | Open in the browser |
 | `a` | Only repositories of your organizations, or all |
 | `x` / `u` | Exclude the repository, or undo |
 | `?` | All keys |
 | `q` | Quit |
 
-It also fits a narrow pane beside your editor, one lane at a time. The number of merges changes color as it grows, up to a rainbow at 500.
+### Beside your editor
+
+In a narrow pane it shows one lane at a time. The number of merges changes color as it grows, up to a rainbow at 500.
 
 <img src="https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/narrow.gif" width="420" alt="prlane in a narrow pane, going through the lanes until the 500th merge of the month">
 
-prlane only reads from GitHub. It never merges, comments, or changes a pull request.
-
 ## For scripts and coding agents
 
-`prlane status --json` prints the board saved on your machine. It asks GitHub nothing, so it is instant and uses none of your rate limit.
+`prlane status --json` prints the board saved on your machine, so it uses none of your rate limit.
 
 ```bash
 prlane status --json                       # Everything open, and what to do next

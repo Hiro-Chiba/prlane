@@ -1,16 +1,20 @@
 # Recordings
 
-Both READMEs show `assets/demo.gif` and `assets/narrow.gif`. Record them again with [VHS](https://github.com/charmbracelet/vhs), FFmpeg, and the FiraCode Nerd Font.
+Both READMEs show `assets/demo.gif` and `assets/narrow.gif`. Record them again with Python, FFmpeg, and the FiraCode Nerd Font.
 
 ```bash
-assets/record.sh
+cargo build --release --locked
+pip install pyte pillow
+python3 assets/record.py
 ```
 
-| Image | What it shows | Tapes |
-| --- | --- | --- |
-| `demo.gif` | Comments on a card, three cards that move, a repository that is excluded and included again, and a follow-up that is settled | `comments.tape`, then `lanes.tape` |
-| `narrow.gif` | One lane at a time in a side pane, up to the rainbow at 500 merges | `narrow.tape` |
+| Image | What it shows |
+| --- | --- |
+| `demo.gif` | Two comments beside their code, three cards that move, the 100th merge, and a failed check. A line below says what happens and which key does it |
+| `narrow.gif` | One lane at a time in a side pane, up to the rainbow at 500 merges |
 
-The tapes run `prlane demo` in English with made-up data, without settings, a login, or the network, and in UTC. The setup is not recorded, so nothing personal can be seen. It also gives the count of merges to begin with, which the typed command leaves out. The demo starts over after 15 seconds, so `lanes.tape` has to end before that.
+`record.py` runs `prlane demo` in a terminal of its own, plays the output back, and draws each picture itself. A screen recorder kept only 25 pictures a second, so slides looked rough. The steps are at the top of the file. A picture can be held for reading, and time in which nothing moves is left out.
+
+The demo is in English and has made-up data. It runs without settings, a login, or the variables of your shell, and in UTC, so nothing personal can be seen. The recorder also gives the count of merges to begin with, which the typed command leaves out. The demo starts over after 15 seconds, so the steps have to end before that.
 
 The release workflow stops when one of the two is missing, because the READMEs would show a broken image.

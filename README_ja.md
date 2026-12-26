@@ -9,11 +9,19 @@
 
 **あなたのPRを、いるべきレーンへ。**
 
-![英語表示のprlane。指摘を読み、カードが次のレーンへ移り、リポジトリを除外し、後続対応を完了にする](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
+![英語表示のprlane。レビューの指摘をコードと一緒に読み、カードが次のレーンへ移り、今月100本目のマージを迎え、失敗したCIを見つける](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
 
-自分のGitHub PRの状況を確認できる、ターミナルのカンバンです。5秒ごとに確かめ、変化があるとカードが次のレーンへなめらかに移ります。
+自分のGitHub PRを並べる、ターミナルのカンバンです。自分が動く番のPR、相手を待っているPR、もうマージできるPRがひと目で分かります。
 
 [English](README.md) · [ダウンロード](https://github.com/Hiro-Chiba/prlane/releases/latest) · [使い方ガイド](docs/usage_ja.md)
+
+## 特長
+
+- **次にやることがカードに出ます。** 指摘への返信、CIの修正、レビューの依頼、マージのどれをすればよいかが分かります。
+- **いつも最新です。** 5秒ごとに確かめ、変化があるとカードが次のレーンへなめらかに移ります。
+- **指摘をコードと一緒に読めます。** スレッドの全文をターミナルで読み、`o`を押すと、読んでいる指摘をGitHubで開けます。
+- **スクリプトやAIエージェントからも読めます。** `prlane status --json`は、GitHubに問い合わせずにすぐ返ります。
+- **読むだけです。** マージ、コメント、PRの変更はしません。
 
 ## インストール
 
@@ -28,8 +36,8 @@ Rust 1.93以降が必要です。Rustなしで使うなら、[macOS・Linux・Wi
 ## 使い方
 
 ```bash
+prlane demo            # サンプルデータで試す（ログイン不要）
 prlane                 # カンバンを開く
-prlane demo            # サンプルデータで試す
 prlane watch           # 画面なしで更新を続ける
 prlane status --json   # 保存した状況をスクリプトから読む
 ```
@@ -44,22 +52,23 @@ prlane status --json   # 保存した状況をスクリプトから読む
 | キー | 操作 |
 | --- | --- |
 | `h` `j` `k` `l` / 矢印 / ホイール | 移動 |
-| `Enter` | 詳細 |
+| `Enter` | 詳細（`Esc`で戻る） |
+| `n` / `N` | 詳細で、次・前の指摘か失敗したCIへ |
 | `o` / 題名をクリック | ブラウザで開く |
 | `a` | 所属組織のみ・すべての表示を切り替える |
 | `x` / `u` | リポジトリを除外・元に戻す |
 | `?` | すべてのキー |
 | `q` | 終了 |
 
-エディタの横の狭い画面では、レーンを1つずつ表示します。マージ数の色は本数とともに変わり、500本で虹色になります。
+### エディタの横に
+
+狭い画面では、レーンを1つずつ表示します。マージ数の色は本数とともに変わり、500本で虹色になります。
 
 <img src="https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/narrow.gif" width="420" alt="狭い画面で英語表示のprlane。レーンを順に見ていき、今月500本目のマージを迎える">
 
-prlaneはGitHubを読むだけです。マージ、コメント、PRの変更はしません。
-
 ## スクリプトとAIエージェントから使う
 
-`prlane status --json`は、手元に保存した状況を出します。GitHubには問い合わせないので、すぐに返り、レート制限にも影響しません。
+`prlane status --json`は、手元に保存した状況を出すので、レート制限に影響しません。
 
 ```bash
 prlane status --json                       # 開いているPRと、次にやること
