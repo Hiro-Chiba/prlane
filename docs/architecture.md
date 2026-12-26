@@ -55,12 +55,14 @@ GitHub allows [5,000 points an hour for each user](https://docs.github.com/en/gr
 | Query | When | Calculated cost |
 | --- | --- | --- |
 | Watch | Every 5 seconds, all open pull requests, 100 at a time | 1 |
-| List | Every 30 seconds: open ones, today's merges, the monthly count | 1, plus 1 for each further page of 50 |
+| List | Every 30 seconds: open ones, today's merges, the monthly count, and the same count for organizations once they are known | 1, plus 1 for each further page of 50 |
 | Organizations | Once an hour, only while the board is limited to them | 1 |
 | Details | When something changed, 10 at a time | 4 |
 | Checks | When CI fails, 20 at a time | 1 |
 
 The watch asks for no nested list, so watching everything costs the same as watching one. A fingerprint of the answer tells which pull requests need their details again. Some changes leave no mark there, such as a resolved thread. Those with open comments are therefore read again every 30 seconds and the rest every ten minutes, at most ten with each list.
+
+The board holds the pull requests of all repositories that are not excluded, whether or not it is limited to organizations. The screen and `status` leave out the rest, so after the first time, switching asks for nothing and brings everything back at once.
 
 A list takes the place of a watch, so there are 720 checks an hour.
 
@@ -91,7 +93,7 @@ Files are written next to the target and renamed, so nobody reads half a file, a
 
 The loop sleeps until a key, news, or the next thing that changes by itself, such as an age. It draws frames only while something is moving.
 
-`ui/motion.rs` remembers where each card is drawn. When the data changes, a card sets off from there and arrives after 0.9 seconds on the curve `cubic-bezier(.3, 0, .1, 1)`. If the target changes on the way, it turns without a jump. Positions are whole cells, so a card moves in small steps, not in pixels. With a frame every 8 milliseconds, a card on its way to the next lane passes every cell instead of skipping some. Scrolling, choosing, and resizing never animate.
+`ui/motion.rs` remembers where each card is drawn. When the data changes, a card sets off from there and arrives after 0.9 seconds on the curve `cubic-bezier(.3, 0, .1, 1)`. If the target changes on the way, it turns without a jump. Positions are whole cells, so a card moves in small steps, not in pixels. With a frame every 8 milliseconds, a card on its way to the next lane passes every cell instead of skipping some. Cards that move do so together. When one gets a new target, the others on their way start again from where they are, and when one is put in its place, all are, since cards at different points of the curve would run into each other. Scrolling, choosing, resizing, and switching to organizations never animate.
 
 A slide shows that something changed. Details arrive ten at a time, so while the board catches up, slides would only show the order of the answers. Each part is then put in its place at once, and lanes in which nobody chose a card show their top. The board catches up until the first full round since the window opened, whenever its news is late, such as after a sleep, and while more is missing than one answer brings. A card that comes in later has no place to set off from. It appears as soon as no other card is on its way across its place. Only a card on its way to another lane passes over others.
 

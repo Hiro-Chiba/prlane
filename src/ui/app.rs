@@ -1,6 +1,6 @@
 //! What the screen knows and how keys change it. No drawing, no terminal.
 
-use crate::config::{Config, Density};
+use crate::config::{Config, Density, Scope};
 use crate::files::{Done, Hold, Local};
 use crate::model::{Board, Pr, Pulse};
 use crate::query::DETAIL_MAX;
@@ -197,11 +197,11 @@ impl App {
         let up_to_date = self.is_up_to_date(&b, now);
         if !up_to_date {
             // What waited longest may come last, and belongs in view.
-            for c in (0..4).filter(|&c| !self.touched[c]) {
-                (self.row[c], self.chosen[c]) = (0, None);
-            }
+            self.show_tops();
         }
+        let before = self.scope().owners;
         self.board = b;
+        self.switched(&before);
         // The conversation may have gone on.
         self.talk = None;
         self.arrange(now);
@@ -210,6 +210,26 @@ impl App {
             && self.find(id).is_none()
         {
             self.mode = Mode::Board;
+        }
+    }
+
+    pub fn scope(&self) -> Scope {
+        self.cfg.scope(self.board.organizations.as_deref())
+    }
+
+    /// Lanes in which nobody chose a card begin at their top.
+    fn show_tops(&mut self) {
+        for c in (0..4).filter(|&c| !self.touched[c]) {
+            (self.row[c], self.chosen[c]) = (0, None);
+        }
+    }
+
+    /// Other organizations, or all repositories again, make another board.
+    /// Nothing changed on GitHub, so it is there at once, without a slide.
+    fn switched(&mut self, before: &Option<Vec<String>>) {
+        if self.scope().owners != *before {
+            self.show_tops();
+            self.motion.forget();
         }
     }
 
@@ -228,7 +248,9 @@ impl App {
         }
         self.labels = cfg.labels();
         self.theme.ascii = cfg.ascii;
+        let before = self.scope().owners;
         self.cfg = cfg;
+        self.switched(&before);
         self.arrange(now);
         self.slide = self.cfg.animation;
     }
@@ -256,7 +278,9 @@ impl App {
     }
 
     fn save(&mut self, edit: ConfigEdit, now: Ts) -> Option<Action> {
+        let before = self.scope().owners;
         edit.apply(&mut self.cfg);
+        self.switched(&before);
         self.arrange(now);
         self.slide = self.cfg.animation;
         Some(Action::SaveConfig(edit))
@@ -265,7 +289,7 @@ impl App {
     /// Sorts the cards again and keeps the choice on the same card, or on the
     /// one that took its place.
     pub fn arrange(&mut self, now: Ts) {
-        let scope = self.cfg.scope(self.board.organizations.as_deref());
+        let scope = self.scope();
         self.cols = view::columns(&self.board, &self.local, now);
         for c in 0..4 {
             self.cols[c].retain(|&i| scope.includes(&self.board.prs[i].repo));

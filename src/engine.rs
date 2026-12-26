@@ -70,8 +70,8 @@ struct More {
 pub struct Engine<T> {
     net: T,
     store: Store,
+    cfg: Config,
     scope: Scope,
-    organizations_only: bool,
     rules: Rules,
     labels: &'static Labels,
     pace: Pace,
@@ -102,8 +102,7 @@ pub struct Engine<T> {
 impl<T: Transport> Engine<T> {
     pub fn new(net: T, host: &str, cfg: &Config, previous: Option<(Board, Pulse)>) -> Self {
         let (board, pulse) = previous.unzip();
-        let known = board.as_ref().and_then(|b| b.organizations.as_deref());
-        let scope = cfg.scope(known);
+        let scope = cfg.scope(None);
         let store = Store::new(host, board, &scope);
         let fetched_at = if store.board.prs.is_empty() {
             0
@@ -113,8 +112,8 @@ impl<T: Transport> Engine<T> {
         Engine {
             net,
             store,
+            cfg: cfg.clone(),
             scope,
-            organizations_only: cfg.organizations_only,
             rules: cfg.rules(),
             labels: cfg.labels(),
             pace: Pace::new(cfg.watch_seconds, cfg.list_seconds),
@@ -162,8 +161,13 @@ impl<T: Transport> Engine<T> {
 
     /// Takes over changed settings without starting from scratch.
     pub fn reconfigure(&mut self, cfg: &Config) {
-        self.scope = cfg.scope(self.store.board.organizations.as_deref());
-        self.organizations_only = cfg.organizations_only;
+        let mut before = std::mem::replace(&mut self.cfg, cfg.clone());
+        before.organizations_only = cfg.organizations_only;
+        if before == *cfg {
+            // The board holds both views. Unknown organizations are next in the plan.
+            return;
+        }
+        self.scope = cfg.scope(None);
         self.rules = cfg.rules();
         self.labels = cfg.labels();
         self.pace.watch_secs = cfg.watch_seconds;
@@ -263,7 +267,8 @@ impl<T: Transport> Engine<T> {
             return Some(Job::Probe(ids));
         }
         // Before the list, because its search names them.
-        if self.organizations_only && now >= self.next_organizations {
+        let unknown = self.store.board.organizations.is_none();
+        if self.cfg.organizations_only && (unknown || now >= self.next_organizations) {
             return Some(Job::Organizations);
         }
         if now >= self.next_list {
@@ -385,10 +390,12 @@ impl<T: Transport> Engine<T> {
             .collect();
         // They end up inside a search.
         names.retain(|n| valid_repo(&format!("{n}/x")));
-        self.scope.owners = Some(names.clone()).filter(|n| !n.is_empty());
-        self.dirty |= self.store.board.organizations.as_ref() != Some(&names);
-        self.store.board.organizations = Some(names);
-        self.leave_out();
+        if self.store.board.organizations.as_ref() != Some(&names) {
+            self.store.board.organizations = Some(names);
+            self.store.board.month_merged_organizations = None;
+            // Their count comes with the list.
+            self.next_list = now;
+        }
         self.next_organizations = now + REFRESH_ORGANIZATIONS_SECS;
         Ok(())
     }
@@ -400,27 +407,32 @@ impl<T: Transport> Engine<T> {
             limits.push_str(" -repo:");
             limits.push_str(r);
         }
-        // Several of them mean any of them.
-        for o in self.scope.owners.iter().flatten() {
-            limits.push_str(" org:");
-            limits.push_str(o);
-        }
         let open = format!("is:pr is:open archived:false author:@me sort:updated-desc{limits}");
         let merged = format!(
             "is:pr is:merged author:@me merged:>={} sort:updated-desc{limits}",
             iso(day_start(now))
         );
         let month_q = format!("is:pr is:merged author:@me merged:>={}{limits}", iso(month));
+        // Several of them mean any of them.
+        let mut ours = month_q.clone();
+        let organizations = self.store.board.organizations.iter().flatten();
+        for o in organizations {
+            ours.push_str(" org:");
+            ours.push_str(o);
+        }
+        let limited = ours != month_q;
         self.seen_at = now;
         let r: Reply<ListData> = self.net.send(
             query::LIST,
-            json!({"open": open, "merged": merged, "month": month_q, "first": self.page}),
+            json!({"open": open, "merged": merged, "month": month_q, "ours": ours,
+                "limited": limited, "first": self.page}),
         )?;
         self.pulse.warning = r.warning.map(|w| w.message(self.labels));
         let d = r.data;
         self.account(d.rate_limit.as_ref(), true);
         self.store.set_viewer(&d.viewer.login);
         self.store.board.month_merged = d.month.issue_count;
+        self.store.board.month_merged_organizations = d.ours.map(|c| c.issue_count);
         self.store.board.month_start = month;
         self.pages_left = MAX_PAGES;
         self.take_page(d.open, &open, false);
@@ -696,12 +708,13 @@ pub mod tests {
                 "Organizations" => json!({"viewer": {"login": "me", "organizations": {
                     "nodes": self.organizations.iter().map(|o| json!({"login": o})).collect::<Vec<_>>()}}}),
                 "List" => {
-                    self.searches = ["open", "merged", "month"]
+                    self.searches = ["open", "merged", "month", "ours"]
                         .map(|k| v[k].as_str().unwrap().to_owned())
                         .to_vec();
                     json!({
                     "viewer": {"login": "me"}, "open": self.page("OPEN", first, 0),
-                    "merged": self.page("MERGED", first, 0), "month": {"issueCount": 7}})
+                    "merged": self.page("MERGED", first, 0), "month": {"issueCount": 7},
+                    "ours": v["limited"].as_bool().unwrap().then(|| json!({"issueCount": 3}))})
                 }
                 "Page" => {
                     let want = if v["q"].as_str().unwrap().contains("is:open") {
@@ -912,15 +925,40 @@ pub mod tests {
         assert_eq!(e.board().prs.len(), 3);
         assert_eq!(e.board().organizations, None, "not asked without need");
         e.reconfigure(&only_organizations());
-        settle(&mut e, T0 + 60);
-        assert_eq!(e.board().prs.len(), 1);
+        settle(&mut e, T0 + 5);
         assert_eq!(e.board().organizations, Some(vec!["Acme".to_owned()]));
-        assert!(e.net.searches.iter().all(|q| q.ends_with(" org:Acme")));
-        // And back.
-        e.reconfigure(&Config::default());
-        settle(&mut e, T0 + 120);
+        let (every, ours) = e.net.searches.split_at(3);
+        assert!(every.iter().all(|q| !q.contains("org:")), "{every:?}");
+        assert!(ours[0].ends_with(" org:Acme"), "{ours:?}");
+        // Both views are on the board, so switching asks for nothing.
         assert_eq!(e.board().prs.len(), 3);
-        assert!(e.net.searches.iter().all(|q| !q.contains("org:")));
+        let mut shown = e.board().clone();
+        shown.limit(&only_organizations().scope(shown.organizations.as_deref()));
+        assert_eq!((shown.prs.len(), shown.month_merged), (1, 3));
+        let mut every = e.board().clone();
+        every.limit(&Config::default().scope(every.organizations.as_deref()));
+        assert_eq!((every.prs.len(), every.month_merged), (3, 7));
+        let (asked, before) = (e.net.log.len(), e.board().clone());
+        for cfg in [Config::default(), only_organizations()] {
+            e.reconfigure(&cfg);
+            settle(&mut e, T0 + 6);
+        }
+        assert_eq!((e.net.log.len(), e.board()), (asked, &before));
+    }
+
+    /// Other settings still read everything again.
+    #[test]
+    fn another_setting_asks_again() {
+        let mut f = fake(3);
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        let lists = e.net.count("List");
+        e.reconfigure(&Config {
+            count_bots: !Config::default().count_bots,
+            ..only_organizations()
+        });
+        settle(&mut e, T0 + 5);
+        assert_eq!(e.net.count("List"), lists + 1);
     }
 
     #[test]

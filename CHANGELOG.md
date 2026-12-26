@@ -41,7 +41,7 @@ prlane 0.2.0 can limit the board to your organizations, shows whole conversation
 - Scrolling stops at the end of the details. Extra key presses used to be counted, and you had to scroll back through them.
 - The details no longer show the number of hidden lines as if they were comments.
 - The repository name on a card that just moved has enough contrast.
-- Cards no longer cover each other while a long list loads, and the top of each lane is in view when it is done. A new card shows up as soon as its place is free.
+- Cards no longer cover each other while a long list loads or when something else changes during a slide, and the top of each lane is in view when it is done. A new card shows up as soon as its place is free.
 
 ## [0.1.0] - 2026-12-26
 

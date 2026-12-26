@@ -302,14 +302,14 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
     // Nothing moves beside a text that is being read.
     let reading = !matches!(app.mode, Mode::Board | Mode::Hold { .. });
     let flowing = app.focused && !reading && t.depth != Depth::None;
+    let scope = app.scope();
     app.number.aim(
-        b.month_merged,
+        b.month_merged(&scope),
         !b.viewer.is_empty(),
         ms,
         app.cfg.animation,
         flowing,
     );
-    let scope = app.cfg.scope(b.organizations.as_deref());
     let today = b
         .prs
         .iter()
@@ -1751,6 +1751,44 @@ mod tests {
             want.reverse();
             assert_eq!(*f.last().unwrap(), want);
             assert!(before.iter().all(|n| f.iter().all(|s| s.contains(n))));
+        }
+    }
+
+    /// Every second card belongs to an organization. News may come in at any
+    /// moment after the switch.
+    #[test]
+    fn the_switch_to_organizations_never_covers_a_card() {
+        let now = text::now();
+        let mixed = |numbers: std::ops::RangeInclusive<u32>| {
+            let mut b = (*waiting(now, numbers)).clone();
+            b.organizations = Some(vec!["acme".into()]);
+            for p in &mut b.prs {
+                p.repo = if p.number % 2 == 0 {
+                    "acme/web"
+                } else {
+                    "you/web"
+                }
+                .into();
+            }
+            Arc::new(b)
+        };
+        for news in (0..LENGTH_MS).step_by(100) {
+            let mut a = app(now);
+            a.set_board(mixed(1..=9), now);
+            shot(&mut a, 120, 40, now, 0);
+            let mut start = 10_000;
+            for want in [vec![8, 6, 4, 2], (3..=9).rev().collect()] {
+                a.key(KeyEvent::from(KeyCode::Char('a')), now);
+                for ms in (0..=LENGTH_MS).step_by(20) {
+                    if ms == news {
+                        a.set_board(mixed(1..=9), now);
+                    }
+                    let seen = whole(&shot(&mut a, 120, 40, now, start + ms))
+                        .unwrap_or_else(|s| panic!("news at {news}, {ms}\n{s}"));
+                    assert!(seen.starts_with(&want), "news at {news}, {ms}: {seen:?}");
+                }
+                start += 10_000;
+            }
         }
     }
 

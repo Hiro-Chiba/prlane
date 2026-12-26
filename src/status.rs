@@ -2,6 +2,7 @@
 //! Reads local files only, so it costs nothing and answers at once.
 
 use crate::classify::{Ci, Column, Mergeability};
+use crate::config::Config;
 use crate::digest;
 use crate::files::{Local, Paths};
 use crate::model::{Board, Note, Pr, Pulse};
@@ -356,14 +357,16 @@ fn matches(pr: &Pr, target: &str) -> bool {
             || pr.repo_name().eq_ignore_ascii_case(repo))
 }
 
-pub fn answer(paths: &Paths, ask: &Ask, l: &Labels, now: Ts) -> Answer {
+pub fn answer(paths: &Paths, cfg: &Config, ask: &Ask, now: Ts) -> Answer {
+    let l = cfg.labels();
     // The pulse first: the board on disk is then at least as new as it says.
     let pulse = paths.load_pulse();
     let board = paths.load_board();
     let local = paths.load_local();
     let running = paths.someone_leads();
     match (board, pulse) {
-        (Some(b), Some(p)) if p.fetched_at > 0 => {
+        (Some(mut b), Some(p)) if p.fetched_at > 0 => {
+            b.limit(&cfg.scope(b.organizations.clone().as_deref()));
             let talk = |pr: &Pr| paths.load_talk(pr);
             render(&b, &p, &local, talk, running, ask, l, now)
         }

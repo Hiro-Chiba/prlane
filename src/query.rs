@@ -31,13 +31,14 @@ pub const ORGANIZATIONS: &str = "query Organizations { viewer { login \
      rateLimit { cost limit remaining resetAt } }";
 
 pub const LIST: &str = concat!(
-    "query List($open: String!, $merged: String!, $month: String!, $first: Int!) { \
+    "query List($open: String!, $merged: String!, $month: String!, $ours: String!, $limited: Boolean!, $first: Int!) { \
      viewer { login } \
      open: search(query: $open, type: ISSUE, first: $first) { \
        pageInfo { hasNextPage endCursor } nodes { ...Light } } \
      merged: search(query: $merged, type: ISSUE, first: $first) { \
        pageInfo { hasNextPage endCursor } nodes { ...Light } } \
      month: search(query: $month, type: ISSUE, first: 1) { issueCount } \
+     ours: search(query: $ours, type: ISSUE, first: 1) @include(if: $limited) { issueCount } \
      rateLimit { cost limit remaining resetAt } } ",
     light!()
 );
@@ -179,6 +180,8 @@ pub struct ListData {
     pub open: SearchPage,
     pub merged: SearchPage,
     pub month: IssueCount,
+    /// The same in organizations only, once they are known.
+    pub ours: Option<IssueCount>,
     pub rate_limit: Option<RateLimit>,
 }
 

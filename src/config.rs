@@ -102,9 +102,9 @@ impl Default for Config {
     }
 }
 
-/// Which pull requests to ask GitHub for. Widening the search (review
-/// requests, other people) belongs here; narrowing what is shown belongs in
-/// `view`.
+/// Which pull requests to show. Excluded repositories are not even asked for.
+/// Those outside the organizations stay on the board, so that switching takes
+/// no time.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scope {
     pub exclude: Vec<String>,

@@ -1,6 +1,7 @@
 //! The data on this machine. The screen, the files and `status` are all made from it.
 
 use crate::classify::{Ci, Column, Decision, Mergeability, PrState, Reason};
+use crate::config::Scope;
 use crate::text::Ts;
 use serde::{Deserialize, Serialize};
 
@@ -135,12 +136,30 @@ pub struct Board {
     /// The organizations of the viewer. Asked for only when the board is limited to them.
     #[serde(default)]
     pub organizations: Option<Vec<String>>,
-    /// Merged this month, and when the month began.
+    /// Merged this month, in organizations only, and when the month began.
     pub month_merged: u32,
+    #[serde(default)]
+    pub month_merged_organizations: Option<u32>,
     pub month_start: Ts,
     pub prs: Vec<Pr>,
     /// Pull requests not shown yet because their details are missing.
     pub loading: usize,
+}
+
+impl Board {
+    /// Merged this month in the repositories that are shown.
+    pub fn month_merged(&self, scope: &Scope) -> u32 {
+        let limited = scope.owners.is_some();
+        self.month_merged_organizations
+            .filter(|_| limited)
+            .unwrap_or(self.month_merged)
+    }
+
+    /// Only what is shown, for those who read the board without a screen.
+    pub fn limit(&mut self, scope: &Scope) {
+        self.month_merged = self.month_merged(scope);
+        self.prs.retain(|p| scope.includes(&p.repo));
+    }
 }
 
 /// A small record rewritten on every check, in its own file.
