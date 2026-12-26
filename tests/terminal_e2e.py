@@ -503,6 +503,13 @@ def missing_login_says_what_to_do(c):
     assert "127.0.0.1" in r.stderr, r.stderr
 
 
+def doctor_measures_every_query(c):
+    r = c.run("doctor")
+    assert r.returncode == 0, r.stderr
+    asked = [name for _, name, _ in c.github.calls]
+    assert len(asked) == 3 and "List" in asked, asked
+
+
 def demo_needs_no_network(c):
     env = {**c.env, "PRLANE_FAKE_API": "http://127.0.0.1:9/"}
     s = Screen(c.binary, env, "demo")
@@ -520,7 +527,7 @@ CASES = [
     the_window_can_change_at_any_time, an_agent_needs_no_other_source, the_details_keep_the_past, settings_reach_an_open_board, notes_reach_the_other_window,
     a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
-    missing_login_says_what_to_do, demo_needs_no_network, it_can_be_put_aside_and_brought_back,
+    missing_login_says_what_to_do, doctor_measures_every_query, demo_needs_no_network, it_can_be_put_aside_and_brought_back,
     a_long_list_comes_in_without_moving,
 ]
 
