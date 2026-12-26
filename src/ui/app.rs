@@ -6,7 +6,7 @@ use crate::model::{Board, Pr, Pulse};
 use crate::query::DETAIL_MAX;
 use crate::talk::Talk;
 use crate::text::Ts;
-use crate::ui::motion::{FRAME_MS, Motion};
+use crate::ui::motion::Motion;
 use crate::ui::number::Number;
 use crate::ui::theme::Theme;
 use crate::ui_labels::Labels;
@@ -343,8 +343,8 @@ impl App {
 
     /// How long the frame drawn at `ms` may stay, while something moves.
     pub fn frame_ms(&self, ms: u64) -> Option<u64> {
-        let card = self.motion.is_moving(ms).then_some(FRAME_MS);
-        card.or(self.number.frame_ms(ms))
+        let next = [self.motion.next_step(ms), self.number.frame_ms(ms)];
+        next.into_iter().flatten().min()
     }
 
     pub fn is_fresh(&self, now: Ts) -> bool {

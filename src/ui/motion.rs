@@ -3,11 +3,20 @@
 
 use std::collections::HashMap;
 
-/// Length and curve of the approved design, `cubic-bezier(.3, 0, .1, 1)`.
-pub const LENGTH_MS: u64 = 900;
-const CURVE: (f32, f32, f32, f32) = (0.3, 0.0, 0.1, 1.0);
-/// At 16, a card on its way to the next lane skips cells where it is fastest.
-pub const FRAME_MS: u64 = 8;
+/// `cubic-bezier(.4, 0, .4, 1)`. A card only moves by whole cells, often four
+/// in all, so an even rhythm counts for more than a long soft end.
+const CURVE: (f32, f32, f32, f32) = (0.4, 0.0, 0.4, 1.0);
+/// A short way takes less time than a long one, or it would be a few steps
+/// with rests between them.
+const SHORTEST_MS: f32 = 240.0;
+const BASE_MS: f32 = 200.0;
+const CELL_MS: f32 = 10.0;
+/// A row is about as high as two columns are wide.
+const ROW_CELLS: f32 = 2.0;
+/// No slide takes longer.
+pub const LENGTH_MS: u64 = 600;
+/// No two frames are closer than this.
+const FRAME_MS: u64 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
@@ -20,6 +29,7 @@ struct Track {
     from: (f32, f32),
     to: Spot,
     start: u64,
+    length: u64,
     /// New on the screen, and its place may still be taken.
     waits: bool,
 }
@@ -51,39 +61,73 @@ pub fn ease(t: f32) -> f32 {
 }
 
 impl Track {
-    fn at(&self, now: u64) -> (f32, f32) {
-        let t = now.saturating_sub(self.start) as f32 / LENGTH_MS as f32;
-        if t >= 1.0 {
-            return (self.to.x as f32, self.to.y as f32);
-        }
-        let k = ease(t);
+    fn way(&self) -> (f32, f32) {
         (
-            self.from.0 + (self.to.x as f32 - self.from.0) * k,
-            self.from.1 + (self.to.y as f32 - self.from.1) * k,
+            self.to.x as f32 - self.from.0,
+            self.to.y as f32 - self.from.1,
         )
     }
 
+    fn at(&self, now: u64) -> (f32, f32) {
+        let t = now.saturating_sub(self.start) as f32 / self.length.max(1) as f32;
+        if t >= 1.0 {
+            return (self.to.x as f32, self.to.y as f32);
+        }
+        let (k, (dx, dy)) = (ease(t), self.way());
+        let (x, y) = (self.from.0 + dx * k, self.from.1 + dy * k);
+        if dx == 0.0 || dy == 0.0 {
+            return (x, y);
+        }
+        // On a slant, the shorter way changes only together with the longer
+        // one. Two steps shortly after each other look like a tremble.
+        let share = |at: f32, from: f32, d: f32| ((at.round() - from) / d).clamp(0.0, 1.0);
+        if dx.abs() >= dy.abs() {
+            (x, self.from.1 + dy * share(x, self.from.0, dx))
+        } else {
+            (self.from.0 + dx * share(y, self.from.1, dy), y)
+        }
+    }
+
+    fn spot(&self, now: u64) -> Spot {
+        let (x, y) = self.at(now);
+        Spot {
+            x: x.round() as i32,
+            y: y.round() as i32,
+        }
+    }
+
+    /// It has arrived with its last step, even if the curve goes on.
     fn moving(&self, now: u64) -> bool {
-        now < self.start + LENGTH_MS && self.from != (self.to.x as f32, self.to.y as f32)
+        now < self.start + self.length && self.spot(now) != self.to
     }
 
     /// Whether the rest of the way of a card of this size leads over `place`.
     fn crosses(&self, place: Spot, (w, h): (u16, u16), now: u64) -> bool {
-        let (x, y) = self.at(now);
-        let near = |a: f32, b: i32, at: i32, size: u16| {
-            let (a, size) = (a.round() as i32, i32::from(size));
-            a.min(b) < at + size && at < a.max(b) + size
+        let here = self.spot(now);
+        let near = |a: i32, b: i32, at: i32, size: u16| {
+            a.min(b) < at + i32::from(size) && at < a.max(b) + i32::from(size)
         };
-        near(x, self.to.x, place.x, w) && near(y, self.to.y, place.y, h)
+        near(here.x, self.to.x, place.x, w) && near(here.y, self.to.y, place.y, h)
     }
+}
+
+/// How long the longest of these ways takes.
+fn length(ways: impl Iterator<Item = (f32, f32)>) -> u64 {
+    let cells = ways.map(|(x, y)| x.abs().max(y.abs() * ROW_CELLS));
+    let ms = BASE_MS + CELL_MS * cells.fold(0.0, f32::max);
+    ms.clamp(SHORTEST_MS, LENGTH_MS as f32) as u64
 }
 
 impl Motion {
     /// Tells where every visible card belongs now. With `slide`, a card that
     /// was somewhere else sets off from the place it is drawn at, even when it
     /// is still on its way, and a new one waits until its place is free.
-    /// Without, everything snaps. All that move do so together, because one
-    /// that started earlier would run into the others.
+    /// Without, everything snaps.
+    ///
+    /// All cards that stay in their lanes start together and take the same
+    /// time. They are then at the same part of their ways at any moment, so
+    /// those that do not touch before and after do not touch in between. One
+    /// that changes lanes passes over the others and has its own time.
     pub fn aim(&mut self, targets: &[(&str, Spot)], now: u64, slide: bool) {
         let turned = targets.iter().any(|(id, to)| {
             let t = self.tracks.get(*id);
@@ -95,6 +139,7 @@ impl Motion {
                 from,
                 to,
                 start: now,
+                length: 0,
                 waits,
             };
             let home = (to.x as f32, to.y as f32);
@@ -106,6 +151,15 @@ impl Motion {
                 t => here(home, t.is_none_or(|t| t.waits)),
             };
             next.insert(id.to_owned(), track);
+        }
+        if turned && slide {
+            for changes_lane in [false, true] {
+                let same = |t: &Track| (t.way().0 != 0.0) == changes_lane;
+                let ms = length(next.values().filter(|t| same(t)).map(Track::way));
+                for t in next.values_mut().filter(|t| same(t)) {
+                    t.length = ms;
+                }
+            }
         }
         self.tracks = next;
         self.let_in(now);
@@ -131,18 +185,27 @@ impl Motion {
 
     /// Where to draw a card, and whether it is still on its way.
     pub fn spot(&self, id: &str, now: u64) -> Option<(Spot, bool)> {
-        self.tracks.get(id).map(|t| {
-            let (x, y) = t.at(now);
-            let s = Spot {
-                x: x.round() as i32,
-                y: y.round() as i32,
-            };
-            (s, t.moving(now))
-        })
+        self.tracks.get(id).map(|t| (t.spot(now), t.moving(now)))
     }
 
+    #[cfg(test)]
     pub fn is_moving(&self, now: u64) -> bool {
         self.tracks.values().any(|t| t.moving(now))
+    }
+
+    /// In how many milliseconds a card is in another cell. Frames in between
+    /// would show nothing new.
+    pub fn next_step(&self, now: u64) -> Option<u64> {
+        let moving: Vec<(&Track, Spot)> = self
+            .tracks
+            .values()
+            .filter(|t| t.moving(now))
+            .map(|t| (t, t.spot(now)))
+            .collect();
+        let end = moving.iter().map(|(t, _)| t.start + t.length).max()?;
+        let changed = |ms: &u64| moving.iter().any(|(t, s)| t.spot(now + ms) != *s);
+        let last = end.saturating_sub(now).max(FRAME_MS);
+        Some((FRAME_MS..last).find(changed).unwrap_or(last))
     }
 
     /// Whatever is drawn next is there at once, as on a new screen.
@@ -171,8 +234,6 @@ mod tests {
         assert!(ease(0.0).abs() < 1e-3 && (ease(1.0) - 1.0).abs() < 1e-3);
         let v: Vec<f32> = (0..=100).map(|i| ease(i as f32 / 100.0)).collect();
         assert!(v.windows(2).all(|w| w[1] >= w[0] - 1e-4));
-        // The steepest frame decides how smooth it looks on a character grid.
-        assert!(v[50] > 0.8, "{}", v[50]);
     }
 
     #[test]
@@ -260,6 +321,62 @@ mod tests {
         assert!(!m.is_moving(110) && !m.waits("new"));
         assert!(!m.waits("known"), "one in view would vanish");
         assert_eq!(m.spot("known", 110), Some((A, false)));
+    }
+
+    /// Every place of a card on its way, and when it gets there.
+    fn steps(to: Spot) -> Vec<(u64, Spot)> {
+        let mut m = Motion::default();
+        m.aim(&[("a", A)], 0, true);
+        m.aim(&[("a", to)], 0, true);
+        let mut seen = vec![(0, A)];
+        while let Some(ms) = m.next_step(seen.last().unwrap().0) {
+            let now = seen.last().unwrap().0 + ms;
+            seen.push((now, m.spot("a", now).unwrap().0));
+        }
+        seen
+    }
+
+    /// The longest rest between two steps is what looks like a stutter. With
+    /// one length for all it was 193 ms for the first of these.
+    #[test]
+    fn cards_move_in_an_even_rhythm() {
+        for (x, y, count, rest) in [
+            (0, 4, 4, 60),
+            (0, 8, 8, 60),
+            (30, 0, 30, 50),
+            (30, 8, 30, 50),
+        ] {
+            let seen = steps(Spot { x, y });
+            assert_eq!(seen.last().unwrap().1, Spot { x, y });
+            assert!(seen.len() <= count + 1, "{x} {y}: {seen:?}");
+            assert!(seen.windows(2).all(|w| w[0].1 != w[1].1), "an empty frame");
+            // How long the first step takes does not show.
+            let longest = seen[1..].windows(2).map(|w| w[1].0 - w[0].0).max();
+            assert!(longest.unwrap() <= rest, "{x} {y}: {seen:?}");
+        }
+        assert!(steps(Spot { x: 300, y: 60 }).last().unwrap().0 <= LENGTH_MS);
+    }
+
+    /// One card goes to the next lane, and those in both lanes make room.
+    #[test]
+    fn a_card_that_changes_lanes_does_not_slow_down_the_others() {
+        let at = |x, y| Spot { x, y };
+        let mut m = Motion {
+            size: (28, 3),
+            ..Motion::default()
+        };
+        m.aim(
+            &[("goes", at(0, 0)), ("up", at(0, 4)), ("down", at(30, 0))],
+            0,
+            true,
+        );
+        m.aim(
+            &[("goes", at(30, 0)), ("up", at(0, 0)), ("down", at(30, 4))],
+            0,
+            true,
+        );
+        assert!(m.tracks["up"].length < m.tracks["goes"].length);
+        assert_eq!(m.tracks["up"].length, m.tracks["down"].length);
     }
 
     /// Whatever comes in on the way, those of one lane keep their distance.

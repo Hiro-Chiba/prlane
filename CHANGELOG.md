@@ -4,6 +4,11 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+### Changed
+
+- Cards slide in an even rhythm, and the time depends on how far they go, from 0.24 to 0.6 seconds instead of always 0.9. Making room for one card used to stop for up to 0.19 seconds before the last step.
+- While cards move or the big number rolls, prlane draws only when something on the screen changes. In the demo it takes less than half of the processor time, 0.8% of a core of an Apple M4 instead of 1.8%.
+
 ## [0.1.2] - 2026-12-26
 
 prlane 0.1.2 can limit the board to your organizations, shows whole conversations in the details, lets coding agents work on review comments from the local copy, and moves more smoothly. It also closes several low severity issues from a security review. The first start fetches the board once more, because the saved files have a new format. Close every window of 0.1.0 before you start it. Version 0.1.1 was tagged but never published.
