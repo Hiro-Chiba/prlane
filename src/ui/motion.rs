@@ -82,8 +82,13 @@ impl Motion {
     /// Tells where every visible card belongs now. With `slide`, a card that
     /// was somewhere else sets off from the place it is drawn at, even when it
     /// is still on its way, and a new one waits until its place is free.
-    /// Without, everything snaps.
+    /// Without, everything snaps. All that move do so together, because one
+    /// that started earlier would run into the others.
     pub fn aim(&mut self, targets: &[(&str, Spot)], now: u64, slide: bool) {
+        let turned = targets.iter().any(|(id, to)| {
+            let t = self.tracks.get(*id);
+            t.is_some_and(|t| !t.waits && t.to != *to)
+        });
         let mut next = HashMap::with_capacity(targets.len());
         for &(id, to) in targets {
             let here = |from, waits| Track {
@@ -94,7 +99,8 @@ impl Motion {
             };
             let home = (to.x as f32, to.y as f32);
             let track = match self.tracks.get(id) {
-                Some(t) if t.to == to => *t,
+                _ if turned && !slide => here(home, false),
+                Some(t) if t.to == to && (t.waits || !turned) => *t,
                 Some(t) if slide && !t.waits => here(t.at(now), false),
                 // One that nobody has seen yet has no place to set off from.
                 t => here(home, t.is_none_or(|t| t.waits)),
@@ -137,6 +143,11 @@ impl Motion {
 
     pub fn is_moving(&self, now: u64) -> bool {
         self.tracks.values().any(|t| t.moving(now))
+    }
+
+    /// Whatever is drawn next is there at once, as on a new screen.
+    pub fn forget(&mut self) {
+        self.tracks.clear();
     }
 
     /// Ends every slide at once.
@@ -232,9 +243,10 @@ mod tests {
         assert!(!m.waits("next"));
     }
 
-    /// Scrolling and catching up do not stop those that stay on their way.
+    /// Choosing a card does not stop those on their way. Scrolling and catching
+    /// up put every card in its place, or they would cover each other.
     #[test]
-    fn without_a_slide_only_new_cards_wait() {
+    fn without_a_slide_nothing_sets_off() {
         let mut m = Motion {
             size: (10, 3),
             ..Motion::default()
@@ -242,10 +254,35 @@ mod tests {
         let far = Spot { x: 0, y: 30 };
         m.aim(&[("old", A), ("known", far)], 0, true);
         m.aim(&[("old", B), ("known", far)], 0, true);
-        m.aim(&[("old", B), ("known", A), ("new", A)], 100, false);
+        m.aim(&[("old", B), ("known", far), ("new", A)], 100, false);
         assert!(m.is_moving(100) && m.waits("new"));
+        m.aim(&[("old", B), ("known", A), ("new", far)], 110, false);
+        assert!(!m.is_moving(110) && !m.waits("new"));
         assert!(!m.waits("known"), "one in view would vanish");
-        assert_eq!(m.spot("known", 100), Some((A, false)));
+        assert_eq!(m.spot("known", 110), Some((A, false)));
+    }
+
+    /// Whatever comes in on the way, those of one lane keep their distance.
+    #[test]
+    fn a_change_on_the_way_never_puts_one_card_on_another() {
+        let at = |y| Spot { x: 0, y };
+        for slide in [true, false] {
+            for news in (0..LENGTH_MS).step_by(50) {
+                let mut m = Motion {
+                    size: (10, 3),
+                    ..Motion::default()
+                };
+                m.aim(&[("a", at(20)), ("b", at(24)), ("c", at(28))], 0, true);
+                m.aim(&[("a", at(0)), ("b", at(4)), ("c", at(8))], 0, true);
+                // "a" and "b" stay on their way, and "c" goes elsewhere.
+                let last = [("a", at(0)), ("b", at(4)), ("c", at(12))];
+                m.aim(&last, news, slide);
+                for now in news..=news + LENGTH_MS {
+                    let y = |id| m.spot(id, now).unwrap().0.y;
+                    assert!(y("a") + 3 <= y("b") && y("b") + 3 <= y("c"), "{news} {now}");
+                }
+            }
+        }
     }
 
     /// Nobody has seen it yet, so it does not come from anywhere.

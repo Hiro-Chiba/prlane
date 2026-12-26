@@ -122,9 +122,12 @@ class FakeGithub:
             data = {"viewer": {**user("you"), "organizations": {
                 "nodes": [{"login": o} for o in self.organizations]}}}
         elif name == "List":
-            only = re.findall(r"org:(\S+)", v["month"])
+            ours = {"issueCount": 12} if re.search(r" org:\S", v["ours"]) else None
+            assert v["limited"] == bool(ours)
             data = {"viewer": user("you"), "open": page("OPEN"), "merged": page("MERGED"),
-                    "month": {"issueCount": 12 if only else self.month}}
+                    "month": {"issueCount": self.month}}
+            if v["limited"]:
+                data["ours"] = ours
         elif name == "Probe":
             data = {"nodes": nodes(self.prs)}
         elif name == "Detail":

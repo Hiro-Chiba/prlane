@@ -248,7 +248,7 @@ def only_organizations_and_back(c):
     s.wait("your organizations only")
     s.wait("In review 2")
     assert "hobby" not in s.text(), s.text()
-    # The cards go at once, the count with the next answer.
+    # The first time, the count comes with the next answer.
     end = time.time() + 10
     while c.status()[1]["counts"]["merged_this_month"] != 12:
         assert time.time() < end, c.status()
@@ -258,9 +258,18 @@ def only_organizations_and_back(c):
     s.wait("all repositories")
     s.wait("In review 3", 10)
     s.wait("hobby")
+    # From now on both views are here, so switching asks GitHub for nothing
+    # but the usual checks.
+    c.github.mode = "broken"
+    for words, count in (("your organizations only", 2), ("all repositories", 3)):
+        s.press("a")
+        s.wait(words)
+        s.wait(f"In review {count}", 1)
+        assert c.status()[1]["counts"]["in_review"] == count
+    c.github.mode = "ok"
     c.github.organizations = []
     assert c.run("config", "--organizations-only", "on").returncode == 0
-    s.wait("You are not in an organization")
+    s.wait("You are not in an organization", 20)
     s.wait("hobby", 10)
     s.press("q")
     s.ended()

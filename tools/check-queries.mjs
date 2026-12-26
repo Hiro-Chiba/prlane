@@ -22,7 +22,7 @@ const samples = process.argv[2];
 
 const variables = {
   organizations: {},
-  list: { open: "is:pr", merged: "is:pr", month: "is:pr", first: 50 },
+  list: { open: "is:pr", merged: "is:pr", month: "is:pr", ours: "is:pr", limited: true, first: 50 },
   page: { q: "is:pr", first: 50, after: "x" },
   watch: { ids: Array(100).fill("x") },
   detail: { ids: Array(10).fill("x"), threads: 30 },

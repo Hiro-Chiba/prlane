@@ -188,7 +188,7 @@ fn status(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
         history: a.get_flag("history"),
         max_age: a.get_one::<i64>("max-age").copied(),
     };
-    let r = status::answer(paths, &ask, l, text::now());
+    let r = status::answer(paths, cfg, &ask, text::now());
     print(&r.out);
     // Repeats what was asked for, such as the name of a branch by others.
     if !r.err.is_empty() {

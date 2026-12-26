@@ -38,6 +38,7 @@ impl Store {
         if self.board.viewer != login {
             self.board.prs.clear();
             self.board.organizations = None;
+            self.board.month_merged_organizations = None;
             self.board.viewer = login.to_owned();
         }
     }
