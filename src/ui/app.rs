@@ -3,6 +3,7 @@
 use crate::config::{Config, Density};
 use crate::files::{Done, Hold, Local};
 use crate::model::{Board, Pr, Pulse};
+use crate::query::DETAIL_MAX;
 use crate::talk::Talk;
 use crate::text::Ts;
 use crate::ui::motion::{FRAME_MS, Motion};
@@ -120,6 +121,10 @@ impl LocalEdit {
 pub struct App {
     pub board: Arc<Board>,
     pub pulse: Pulse,
+    /// What was read before this window opened may be far behind.
+    pub opened_at: Ts,
+    /// More comes in than one answer holds, so the board arrives in parts.
+    filling: bool,
     pub local: Local,
     pub cfg: Config,
     pub labels: &'static Labels,
@@ -129,6 +134,8 @@ pub struct App {
     /// The chosen card of each column, and where it was, in case it leaves.
     pub chosen: [Option<String>; 4],
     row: [usize; 4],
+    /// Lanes in which somebody chose a card or used one.
+    touched: [bool; 4],
     pub scroll: [usize; 4],
     /// Whole cards that fit into each lane, and where everything is. Both as
     /// last drawn.
@@ -158,6 +165,8 @@ impl App {
         App {
             board: Arc::default(),
             pulse: Pulse::default(),
+            opened_at: 0,
+            filling: false,
             local,
             labels: cfg.labels(),
             cfg,
@@ -166,6 +175,7 @@ impl App {
             col: 0,
             chosen: Default::default(),
             row: [0; 4],
+            touched: [false; 4],
             scroll: [0; 4],
             room: [1; 4],
             hits: Vec::new(),
@@ -184,16 +194,31 @@ impl App {
     }
 
     pub fn set_board(&mut self, b: Arc<Board>, now: Ts) {
+        let up_to_date = self.is_up_to_date(&b, now);
+        if !up_to_date {
+            // What waited longest may come last, and belongs in view.
+            for c in (0..4).filter(|&c| !self.touched[c]) {
+                (self.row[c], self.chosen[c]) = (0, None);
+            }
+        }
         self.board = b;
         // The conversation may have gone on.
         self.talk = None;
         self.arrange(now);
-        self.slide = self.cfg.animation;
+        self.slide = self.cfg.animation && up_to_date;
         if let Mode::Detail { id, .. } = &self.mode
             && self.find(id).is_none()
         {
             self.mode = Mode::Board;
         }
+    }
+
+    /// Slides show what changed. While the board catches up, after the start
+    /// or a long sleep, they would show the order of the answers.
+    fn is_up_to_date(&mut self, b: &Board, now: Ts) -> bool {
+        let parts = self.filling || b.loading > DETAIL_MAX;
+        self.filling = parts && b.loading > 0;
+        !parts && self.pulse.fetched_at >= self.opened_at && self.is_fresh(now)
     }
 
     /// Takes over settings that were changed elsewhere, or saved here.
@@ -428,6 +453,9 @@ impl App {
 
     fn board_key(&mut self, code: KeyCode, now: Ts) -> Option<Action> {
         let l = self.labels;
+        if matches!(code, KeyCode::Enter | KeyCode::Char('o' | 'p' | 'd')) {
+            self.touched[self.col] = true;
+        }
         match code {
             KeyCode::Char('q') | KeyCode::Esc => return Some(Action::Quit),
             KeyCode::Char('h') | KeyCode::Left => self.col = self.col.saturating_sub(1),
@@ -620,6 +648,7 @@ impl App {
         let c = self.col;
         let row = row.min(self.cols[c].len().saturating_sub(1));
         self.row[c] = row;
+        self.touched[c] = true;
         self.chosen[c] = self.cols[c].get(row).map(|&i| self.board.prs[i].id.clone());
     }
 }
@@ -763,6 +792,90 @@ pub mod tests {
             panic!("no hold");
         };
         assert_eq!(h.reason, "長".repeat(MAX_HOLD_CHARS - 1) + "終");
+    }
+
+    /// `n` cards in the first lane, and more to come.
+    fn part(now: Ts, n: u32, loading: usize) -> Arc<Board> {
+        let mut b = demo::board(now, crate::ui_labels::choose(None)).0;
+        let base = b.prs[0].clone();
+        b.prs = (1..=n)
+            .map(|n| Pr {
+                id: format!("w{n}"),
+                number: n,
+                since: now - i64::from(n),
+                ..base.clone()
+            })
+            .collect();
+        b.loading = loading;
+        Arc::new(b)
+    }
+
+    #[test]
+    fn nothing_slides_while_the_board_catches_up() {
+        let now = 1_800_000_000;
+        let mut a = app(now);
+        // One answer brings ten. One more takes a second answer.
+        for (loading, slides) in [(0, true), (10, true), (0, true), (11, false), (1, false)] {
+            a.set_board(part(now, 5, loading), now);
+            assert_eq!(a.slide, slides, "{loading}");
+        }
+        a.set_board(part(now, 6, 0), now);
+        assert!(!a.slide, "the last part");
+        a.set_board(part(now, 7, 0), now);
+        assert!(a.slide);
+        // Read before this window was opened, as after closing and opening.
+        a.opened_at = now + 1;
+        a.set_board(part(now, 8, 0), now);
+        assert!(!a.slide, "from before");
+        a.opened_at = now;
+        a.set_board(part(now, 9, 0), now);
+        assert!(a.slide, "in the same second");
+        a.opened_at = 0;
+        // As late as the corner still calls fresh, and one second more.
+        for (late, slides) in [(MIN_LATE_SECS, true), (MIN_LATE_SECS + 1, false)] {
+            a.pulse.fetched_at = now - late;
+            a.set_board(part(now, 8, 0), now);
+            assert_eq!(a.slide, slides, "{late}");
+        }
+        a.pulse.fetched_at = 0;
+        a.set_board(part(now, 9, 0), now);
+        assert!(!a.slide, "never read");
+    }
+
+    #[test]
+    fn the_top_stays_in_view_until_somebody_chooses() {
+        let now = 1_800_000_000;
+        let first = |a: &App| a.current().unwrap().number;
+        let start = || {
+            let mut a = app(now);
+            a.pulse = Pulse::default();
+            a.set_board(part(now, 10, 20), now);
+            assert_eq!(first(&a), 10);
+            a.set_board(part(now, 20, 10), now);
+            assert_eq!(first(&a), 20);
+            a
+        };
+        let mut a = start();
+        a.set_board(part(now, 30, 0), now);
+        assert_eq!(first(&a), 30);
+        // After that the choice stays on its card, as ever.
+        a.pulse.fetched_at = now;
+        a.set_board(part(now, 31, 0), now);
+        assert_eq!(first(&a), 30);
+        for (key, stays_on) in [
+            ('j', 19),
+            ('k', 20),
+            ('p', 20),
+            ('o', 20),
+            ('l', 30),
+            ('?', 30),
+        ] {
+            let mut a = start();
+            press(&mut a, key, now);
+            a.col = 0;
+            a.set_board(part(now, 30, 0), now);
+            assert_eq!(first(&a), stays_on, "{key}");
+        }
     }
 
     #[test]

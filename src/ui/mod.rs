@@ -96,6 +96,7 @@ pub fn run(paths: Paths, cfg: Config, host: String) -> Result<(), String> {
     paths
         .prepare()
         .map_err(|e| (l.cannot_save)(&e.to_string()))?;
+    let opened_at = text::now();
     let (tx, rx) = mpsc::channel();
     let (commands, heard) = mpsc::channel();
     let runner = Runner {
@@ -116,12 +117,9 @@ pub fn run(paths: Paths, cfg: Config, host: String) -> Result<(), String> {
     });
     let local = paths.load_local();
     let live = Live { paths, commands };
-    screen(
-        App::new(cfg.clone(), Theme::detect(cfg.ascii), local),
-        live,
-        tx,
-        rx,
-    )
+    let mut app = App::new(cfg.clone(), Theme::detect(cfg.ascii), local);
+    app.opened_at = opened_at;
+    screen(app, live, tx, rx)
 }
 
 /// The same screen on made-up data that changes every few seconds.

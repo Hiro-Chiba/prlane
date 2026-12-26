@@ -578,12 +578,18 @@ fn lanes(p: &mut Pen, app: &mut App, plan: &Plan, now: Ts, ms: u64) {
         })
         .collect();
     let slide = std::mem::take(&mut app.slide);
+    if let Some((_, r)) = places.first() {
+        app.motion.size = (r.width, CARD_ROWS);
+    }
     app.motion.aim(&targets, ms, slide);
 
     let mut on_the_way = Vec::new();
     let mut hits = Vec::new();
     for (i, home) in &places {
         let pr = &app.board.prs[*i];
+        if app.motion.waits(&pr.id) {
+            continue;
+        }
         let (spot, moving) = app
             .motion
             .spot(&pr.id, ms)
@@ -1116,6 +1122,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Board, Pulse};
     use crate::ui::app::Action;
     use crate::ui::app::tests::app;
     use crate::ui::motion::LENGTH_MS;
@@ -1658,6 +1665,105 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Cards of one lane, each waiting as many days as its number. The longest
+    /// wait is on top.
+    fn waiting(now: Ts, numbers: impl IntoIterator<Item = u32>) -> Arc<Board> {
+        let (mut b, _) = demo::board(now, crate::ui_labels::choose(Some("en")));
+        let base = b.prs[0].clone();
+        let card = |n: u32| Pr {
+            id: format!("w{n}"),
+            number: n,
+            title: "Sample".into(),
+            since: now - i64::from(n) * 86_400,
+            ..base.clone()
+        };
+        b.prs = numbers.into_iter().map(card).collect();
+        Arc::new(b)
+    }
+
+    /// The numbers on the screen from top to bottom, all of them whole: with
+    /// the repository above, and with no other card in between.
+    fn whole(s: &[String]) -> Result<Vec<u32>, String> {
+        let mut seen = Vec::new();
+        for (y, row) in s.iter().enumerate() {
+            let Some((_, rest)) = row.split_once('#') else {
+                continue;
+            };
+            let covered = !s[y - 1].contains("web") || s[y + 1].contains("web");
+            if covered {
+                return Err(s.join("\n"));
+            }
+            seen.push(rest.split(' ').next().unwrap().parse().unwrap());
+        }
+        Ok(seen)
+    }
+
+    /// Every frame after a new board, until all is at rest.
+    fn frames(a: &mut App, b: Arc<Board>, now: Ts) -> Vec<Vec<u32>> {
+        a.set_board(b, now);
+        (0..=LENGTH_MS)
+            .step_by(8)
+            .map(|ms| {
+                whole(&shot(a, 120, 30, now, 10_000 + ms)).unwrap_or_else(|s| panic!("{ms}\n{s}"))
+            })
+            .collect()
+    }
+
+    /// As many as come with one answer, one more, and several answers. What
+    /// comes later has often waited longer, so it goes on top.
+    #[test]
+    fn a_board_that_loads_stands_still() {
+        let now = text::now();
+        for total in [1, 10, 11, 36] {
+            let mut a = app(now);
+            a.board = Arc::default();
+            a.pulse = Pulse::default();
+            a.arrange(now);
+            shot(&mut a, 120, 30, now, 0);
+            let mut there = 0;
+            while there < total {
+                there = (there + 10).min(total);
+                let f = frames(&mut a, waiting(now, 1..=there), now);
+                assert!(f.iter().all(|s| *s == f[0]), "{total}: {f:?}");
+                assert_eq!(f[0][0], there, "the longest wait is not in view");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_card_waits_until_its_place_is_free() {
+        let now = text::now();
+        // On top, in the middle, at the end, and several at once.
+        for (before, after) in [
+            (vec![1, 2, 3], vec![1, 2, 3, 4]),
+            (vec![1, 3, 5], vec![1, 3, 4, 5]),
+            (vec![2, 3], vec![1, 2, 3]),
+            (vec![1, 4, 6], vec![1, 2, 3, 4, 5, 6, 7]),
+        ] {
+            let mut a = app(now);
+            a.set_board(waiting(now, before.clone()), now);
+            a.slide = false;
+            shot(&mut a, 120, 30, now, 0);
+            let f = frames(&mut a, waiting(now, after.clone()), now);
+            let mut want = after;
+            want.reverse();
+            assert_eq!(*f.last().unwrap(), want);
+            assert!(before.iter().all(|n| f.iter().all(|s| s.contains(n))));
+        }
+    }
+
+    /// Some leave a long lane, so others that were hidden below come into view.
+    #[test]
+    fn cards_from_below_wait_too() {
+        let now = text::now();
+        let mut a = app(now);
+        a.set_board(waiting(now, 1..=20), now);
+        a.slide = false;
+        shot(&mut a, 120, 30, now, 0);
+        let f = frames(&mut a, waiting(now, 1..=17), now);
+        assert_eq!(f.last().unwrap()[0], 17);
     }
 
     /// Dragging the edge of the window, in the middle of a slide too.
