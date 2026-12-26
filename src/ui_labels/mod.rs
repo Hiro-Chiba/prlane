@@ -7,6 +7,10 @@
 
 mod en;
 mod ja;
+mod ko;
+mod pt;
+mod ru;
+mod zh_cn;
 
 pub struct Labels {
     // Board
@@ -272,7 +276,14 @@ impl std::fmt::Debug for Labels {
 }
 
 /// The first one is used when the locale matches none.
-pub static ALL: &[(&str, &Labels)] = &[("en", &en::LABELS), ("ja", &ja::LABELS)];
+pub static ALL: &[(&str, &Labels)] = &[
+    ("en", &en::LABELS),
+    ("ja", &ja::LABELS),
+    ("ko", &ko::LABELS),
+    ("pt", &pt::LABELS),
+    ("ru", &ru::LABELS),
+    ("zh-cn", &zh_cn::LABELS),
+];
 
 pub fn codes() -> Vec<&'static str> {
     ALL.iter().map(|(code, _)| *code).collect()
@@ -291,16 +302,30 @@ pub fn choose(setting: Option<&str>) -> &'static Labels {
     )
 }
 
-fn pick(all: &[(&str, &'static Labels)], wanted: Option<String>) -> &'static Labels {
-    let wanted = wanted.unwrap_or_default().to_lowercase().replace('_', "-");
+/// The code of a language in any usual spelling, such as `zh_CN` or `pt-BR`.
+pub fn code(wanted: &str) -> Option<&'static str> {
+    find(ALL, wanted).map(|(code, _)| *code)
+}
+
+fn pick(all: &[(&'static str, &'static Labels)], wanted: Option<String>) -> &'static Labels {
+    find(all, &wanted.unwrap_or_default()).unwrap_or(&all[0]).1
+}
+
+fn find<'a, T>(all: &'a [(&'static str, T)], wanted: &str) -> Option<&'a (&'static str, T)> {
+    let wanted = wanted.to_lowercase().replace('_', "-");
     let full = wanted.split(['.', '@']).next().unwrap_or_default();
     let language = full.split('-').next().unwrap_or_default();
+    // Not for places that write traditional characters. English is closer to
+    // them than words in the other script.
+    let traditional = |part| ["tw", "hk", "mo", "hant"].contains(&part);
+    let language = match language {
+        "zh" if !full.split('-').any(traditional) => "zh-cn",
+        other => other,
+    };
     // The region comes first, so that zh-tw and zh-cn can both exist.
     [full, language]
         .iter()
         .find_map(|w| all.iter().find(|(code, _)| code == w))
-        .unwrap_or(&all[0])
-        .1
 }
 
 #[cfg(test)]
@@ -316,6 +341,20 @@ mod tests {
         assert_eq!(now(Some("xx_XX.UTF-8")), "now");
         assert_eq!(now(Some("C")), "now");
         assert_eq!(now(None), "now");
+        let codes = |all: &[&str]| all.iter().map(|s| code(s)).collect::<Vec<_>>();
+        assert_eq!(
+            codes(&["zh_CN.UTF-8", "zh-Hans_CN.UTF-8", "zh_SG", "zh", "zh-cn"]),
+            [Some("zh-cn"); 5]
+        );
+        assert_eq!(
+            codes(&["zh_TW", "zh_HK", "zh-Hant_MO", "xx", ""]),
+            [None; 5]
+        );
+        assert_eq!(codes(&["pt_BR.UTF-8", "pt_PT@euro", "PT"]), [Some("pt"); 3]);
+        assert_eq!(
+            codes(&["ko_KR.UTF-8", "ru_RU.UTF-8"]),
+            [Some("ko"), Some("ru")]
+        );
     }
 
     #[test]
@@ -328,6 +367,39 @@ mod tests {
         let now = |s: &str| pick(&all, Some(s.to_owned())).now;
         assert_eq!(now("ja_JP.UTF-8"), "今");
         assert_eq!(now("ja_XX.UTF-8"), "now");
+    }
+
+    #[test]
+    fn numbers_choose_the_form_of_a_word() {
+        let drafts = |lang: &str, n| (choose(Some(lang)).draft_count)(n);
+        for (n, want) in [
+            (0, "черновиков"),
+            (1, "черновик"),
+            (2, "черновика"),
+            (4, "черновика"),
+            (5, "черновиков"),
+            (11, "черновиков"),
+            (12, "черновиков"),
+            (21, "черновик"),
+            (22, "черновика"),
+            (111, "черновиков"),
+            (121, "черновик"),
+        ] {
+            assert_eq!(drafts("ru", n), format!("{n} {want}"));
+        }
+        assert_eq!(drafts("pt", 1), "1 rascunho");
+        assert_eq!(drafts("pt", 2), "2 rascunhos");
+    }
+
+    #[test]
+    fn lane_names_fit_their_cells() {
+        for (lang, l) in ALL {
+            for (names, max) in [(l.columns_short, 12), (l.columns_tab, 8)] {
+                for name in names {
+                    assert!(crate::text::width(name) <= max, "{lang} {name}");
+                }
+            }
+        }
     }
 
     /// Display text belongs in this folder. Tests and comments are exempt.
@@ -351,7 +423,7 @@ mod tests {
                 let code = text.split("#[cfg(test)]").next().unwrap();
                 for (n, line) in code.lines().enumerate() {
                     let line = line.split("//").next().unwrap();
-                    if line.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c)) {
+                    if line.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
                         bad.push(format!("{name}:{}", n + 1));
                     }
                 }

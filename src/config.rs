@@ -230,11 +230,7 @@ impl Config {
         if let Some(h) = self.host.as_ref().filter(|h| !valid_host(h)) {
             return Err(ConfigError::Host(h.clone()));
         }
-        if let Some(c) = self
-            .lang
-            .as_ref()
-            .filter(|c| !ui_labels::codes().contains(&c.as_str()))
-        {
+        if let Some(c) = self.lang.as_ref().filter(|c| ui_labels::code(c).is_none()) {
             return Err(ConfigError::Lang(c.clone()));
         }
         Ok(())

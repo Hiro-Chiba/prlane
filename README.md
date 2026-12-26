@@ -86,8 +86,10 @@ prlane status --json --column needs_work   # One lane
 ```bash
 prlane config --exclude owner/name   # Leave a repository off the board
 prlane config --animation off        # No sliding
-prlane config --lang ja              # Japanese
+prlane config --lang ja              # Another language
 ```
+
+The screen speaks English, Japanese, Korean, Portuguese, Russian, and Simplified Chinese, and follows the language of your terminal. The last four were translated without a native speaker, so [corrections](CONTRIBUTING.md#adding-a-language) are very welcome.
 
 ## Contributing
 

@@ -18,7 +18,7 @@ prlane is a terminal kanban board for your own GitHub pull requests, written in 
 Write everything in English: code, comments, test names and messages, commits, pull requests, issues, and docs. The exceptions are:
 
 - `README_ja.md` and `docs/usage_ja.md`
-- `src/ui_labels/ja.rs`
+- The languages in `src/ui_labels` other than `en.rs`
 - Test data and default search phrases where Japanese text is what is tested or searched for
 
 When a change touches the README or the user guide, update the Japanese version as well.

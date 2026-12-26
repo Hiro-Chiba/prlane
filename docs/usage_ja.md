@@ -159,7 +159,7 @@ prlane config --animation off
 prlane config --density compact   # auto、compact、roomy
 prlane config --mouse off
 prlane config --ascii on      # 罫線が2文字幅になる端末向け
-prlane config --lang ja       # enかja。指定がなければLANGに合わせる
+prlane config --lang ja       # en、ja、ko、pt、ru、zh-cn。指定がなければLANGに合わせる
 ```
 
 次の項目は、設定ファイルで変えられます。

@@ -113,11 +113,17 @@ pub fn fit(s: &str, max: usize, ascii: bool) -> String {
     out
 }
 
-/// Breaks lines by width. Japanese has no spaces between words, so any character can end a
-/// line, but a word or name in Latin letters stays whole where it can.
+/// Breaks lines by width. Chinese and Japanese have no spaces between words, so any of their
+/// characters can end a line. Words of other languages stay whole where they can.
 pub fn wrap(s: &str, max: usize) -> Vec<String> {
     let max = max.max(2);
-    let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let hangul = |c| matches!(c, '\u{1100}'..='\u{11FF}' | '\u{AC00}'..='\u{D7A3}');
+    // Accents that follow their letter have no width of their own.
+    let in_word = |c: char| match c.width() {
+        Some(0) => true,
+        Some(1) => c.is_alphanumeric() || c == '_',
+        _ => hangul(c),
+    };
     let mut lines = Vec::new();
     let mut line = String::new();
     for c in s.chars() {
@@ -350,6 +356,14 @@ mod tests {
             ["型から ", "is_enabled を", "外す"]
         );
         assert_eq!(wrap("one two", 3), ["one", "two"]);
+        assert_eq!(wrap("ler configuração", 14), ["ler ", "configuração"]);
+        assert_eq!(
+            wrap("a configurac\u{327}a\u{303}o", 12),
+            ["a ", "configurac\u{327}a\u{303}o"]
+        );
+        assert_eq!(wrap("чтение настроек", 12), ["чтение ", "настроек"]);
+        assert_eq!(wrap("설정 불러오기", 12), ["설정 ", "불러오기"]);
+        assert_eq!(wrap("读取设置文件", 7), ["读取设", "置文件"]);
         assert_eq!(wrap("abcdefgh", 3), ["abc", "def", "gh"]);
         assert_eq!(wrap("", 5), [""]);
     }
