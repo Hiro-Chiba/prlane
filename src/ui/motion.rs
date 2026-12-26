@@ -15,14 +15,12 @@ const CELL_MS: f32 = 10.0;
 const ROW_CELLS: f32 = 2.0;
 const LONGEST_MS: f32 = 600.0;
 /// A slant would be a staircase, since a row is as high as two columns. So a
-/// card first goes to its row and then straight across, into the gap that the
-/// others have made by then. These are the parts of its time at which it
-/// begins to go across, and at which it is in its row. Going across begins so
-/// slowly that hardly a column changes before that, and yet there is no rest.
-const ACROSS_FROM: f32 = 0.25;
-const DOWN_UNTIL: f32 = 0.35;
+/// card first goes straight across, which tells the news at once, and then to
+/// its row. This part of the whole time belongs to both, while one ends and
+/// the other begins so slowly that hardly a cell changes.
+const TURN: f32 = 0.12;
 /// No slide takes longer.
-pub const LENGTH_MS: u64 = 800;
+pub const LENGTH_MS: u64 = 900;
 /// No two frames are closer than this.
 const FRAME_MS: u64 = 8;
 
@@ -85,7 +83,9 @@ impl Track {
         let (across, down) = if dx == 0.0 || dy == 0.0 {
             (t, t)
         } else {
-            ((t - ACROSS_FROM) / (1.0 - ACROSS_FROM), t / DOWN_UNTIL)
+            let (across, down) = legs((dx, dy));
+            let (turn, half) = (across / (across + down), TURN / 2.0);
+            (t / (turn + half), (t - turn + half) / (1.0 - turn + half))
         };
         let part = |t: f32| ease(t.clamp(0.0, 1.0));
         (
@@ -117,17 +117,18 @@ impl Track {
     }
 }
 
+/// How long it takes to go across, and up or down.
+fn legs((dx, dy): (f32, f32)) -> (f32, f32) {
+    let leg = |cells: f32| (BASE_MS + CELL_MS * cells.abs()).clamp(SHORTEST_MS, LONGEST_MS);
+    (leg(dx), leg(dy * ROW_CELLS))
+}
+
 /// How long the longest of these ways takes.
 fn length(ways: impl Iterator<Item = (f32, f32)>) -> u64 {
-    let ms = ways.map(|(x, y)| {
-        let cells = x.abs().max(y.abs() * ROW_CELLS);
-        let ms = (BASE_MS + CELL_MS * cells).clamp(SHORTEST_MS, LONGEST_MS);
-        // Going across takes as long as without a change of the row.
-        if x == 0.0 || y == 0.0 {
-            ms
-        } else {
-            ms / (1.0 - ACROSS_FROM)
-        }
+    let ms = ways.map(|way| match (way, legs(way)) {
+        ((0.0, _), (_, down)) => down,
+        ((_, 0.0), (across, _)) => across,
+        (_, (across, down)) => (across + down) * (1.0 - TURN),
     });
     (ms.fold(0.0, f32::max).round() as u64).min(LENGTH_MS)
 }
@@ -370,9 +371,9 @@ mod tests {
         }
         for (x, y) in [(28, 4), (28, -4), (-28, 16), (55, 4), (84, 40)] {
             let seen = steps(Spot { x, y });
-            let across = seen.iter().position(|(_, s)| s.x.abs() > 2).unwrap();
+            let down = seen.iter().position(|(_, s)| s.y != 0).unwrap();
             assert!(
-                seen[across..].iter().all(|(_, s)| s.y == y),
+                seen[down..].iter().all(|(_, s)| (x - s.x).abs() <= 2),
                 "a staircase: {seen:?}"
             );
         }
