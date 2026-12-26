@@ -13,8 +13,16 @@ const BASE_MS: f32 = 200.0;
 const CELL_MS: f32 = 10.0;
 /// A row is about as high as two columns are wide.
 const ROW_CELLS: f32 = 2.0;
+const LONGEST_MS: f32 = 600.0;
+/// A slant would be a staircase, since a row is as high as two columns. So a
+/// card first goes to its row and then straight across, into the gap that the
+/// others have made by then. These are the parts of its time at which it
+/// begins to go across, and at which it is in its row. Going across begins so
+/// slowly that hardly a column changes before that, and yet there is no rest.
+const ACROSS_FROM: f32 = 0.25;
+const DOWN_UNTIL: f32 = 0.35;
 /// No slide takes longer.
-pub const LENGTH_MS: u64 = 600;
+pub const LENGTH_MS: u64 = 800;
 /// No two frames are closer than this.
 const FRAME_MS: u64 = 8;
 
@@ -73,19 +81,17 @@ impl Track {
         if t >= 1.0 {
             return (self.to.x as f32, self.to.y as f32);
         }
-        let (k, (dx, dy)) = (ease(t), self.way());
-        let (x, y) = (self.from.0 + dx * k, self.from.1 + dy * k);
-        if dx == 0.0 || dy == 0.0 {
-            return (x, y);
-        }
-        // On a slant, the shorter way changes only together with the longer
-        // one. Two steps shortly after each other look like a tremble.
-        let share = |at: f32, from: f32, d: f32| ((at.round() - from) / d).clamp(0.0, 1.0);
-        if dx.abs() >= dy.abs() {
-            (x, self.from.1 + dy * share(x, self.from.0, dx))
+        let (dx, dy) = self.way();
+        let (across, down) = if dx == 0.0 || dy == 0.0 {
+            (t, t)
         } else {
-            (self.from.0 + dx * share(y, self.from.1, dy), y)
-        }
+            ((t - ACROSS_FROM) / (1.0 - ACROSS_FROM), t / DOWN_UNTIL)
+        };
+        let part = |t: f32| ease(t.clamp(0.0, 1.0));
+        (
+            self.from.0 + dx * part(across),
+            self.from.1 + dy * part(down),
+        )
     }
 
     fn spot(&self, now: u64) -> Spot {
@@ -113,9 +119,17 @@ impl Track {
 
 /// How long the longest of these ways takes.
 fn length(ways: impl Iterator<Item = (f32, f32)>) -> u64 {
-    let cells = ways.map(|(x, y)| x.abs().max(y.abs() * ROW_CELLS));
-    let ms = BASE_MS + CELL_MS * cells.fold(0.0, f32::max);
-    ms.clamp(SHORTEST_MS, LENGTH_MS as f32) as u64
+    let ms = ways.map(|(x, y)| {
+        let cells = x.abs().max(y.abs() * ROW_CELLS);
+        let ms = (BASE_MS + CELL_MS * cells).clamp(SHORTEST_MS, LONGEST_MS);
+        // Going across takes as long as without a change of the row.
+        if x == 0.0 || y == 0.0 {
+            ms
+        } else {
+            ms / (1.0 - ACROSS_FROM)
+        }
+    });
+    (ms.fold(0.0, f32::max).round() as u64).min(LENGTH_MS)
 }
 
 impl Motion {
@@ -315,12 +329,12 @@ mod tests {
         let far = Spot { x: 0, y: 30 };
         m.aim(&[("old", A), ("known", far)], 0, true);
         m.aim(&[("old", B), ("known", far)], 0, true);
-        m.aim(&[("old", B), ("known", far), ("new", A)], 100, false);
-        assert!(m.is_moving(100) && m.waits("new"));
-        m.aim(&[("old", B), ("known", A), ("new", far)], 110, false);
-        assert!(!m.is_moving(110) && !m.waits("new"));
+        m.aim(&[("old", B), ("known", far), ("new", A)], 10, false);
+        assert!(m.is_moving(10) && m.waits("new"));
+        m.aim(&[("old", B), ("known", A), ("new", far)], 20, false);
+        assert!(!m.is_moving(20) && !m.waits("new"));
         assert!(!m.waits("known"), "one in view would vanish");
-        assert_eq!(m.spot("known", 110), Some((A, false)));
+        assert_eq!(m.spot("known", 20), Some((A, false)));
     }
 
     /// Every place of a card on its way, and when it gets there.
@@ -344,7 +358,7 @@ mod tests {
             (0, 4, 4, 60),
             (0, 8, 8, 60),
             (30, 0, 30, 50),
-            (30, 8, 30, 50),
+            (30, 8, 38, 60),
         ] {
             let seen = steps(Spot { x, y });
             assert_eq!(seen.last().unwrap().1, Spot { x, y });
@@ -353,6 +367,14 @@ mod tests {
             // How long the first step takes does not show.
             let longest = seen[1..].windows(2).map(|w| w[1].0 - w[0].0).max();
             assert!(longest.unwrap() <= rest, "{x} {y}: {seen:?}");
+        }
+        for (x, y) in [(28, 4), (28, -4), (-28, 16), (55, 4), (84, 40)] {
+            let seen = steps(Spot { x, y });
+            let across = seen.iter().position(|(_, s)| s.x.abs() > 2).unwrap();
+            assert!(
+                seen[across..].iter().all(|(_, s)| s.y == y),
+                "a staircase: {seen:?}"
+            );
         }
         assert!(steps(Spot { x: 300, y: 60 }).last().unwrap().0 <= LENGTH_MS);
     }
