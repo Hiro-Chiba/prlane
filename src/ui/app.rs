@@ -800,14 +800,17 @@ pub mod tests {
         let shown = |a: &App| a.cols.iter().map(Vec::len).sum::<usize>();
         let before = shown(&a);
         let mut b = (*a.board).clone();
-        b.prs[0].repo = "me/hobby".into();
+        // The demo has a personal repository, whose owner is not in the list.
+        let personal = b.prs.iter().filter(|p| !p.repo.starts_with("example/"));
+        let personal = personal.count();
+        assert!(personal > 0);
         b.organizations = Some(vec!["Example".into()]);
         a.set_board(Arc::new(b.clone()), now);
         assert_eq!(
             press(&mut a, 'a', now),
             Some(Action::SaveConfig(ConfigEdit::OrganizationsOnly(true)))
         );
-        assert_eq!(shown(&a), before - 1);
+        assert_eq!(shown(&a), before - personal);
         press(&mut a, 'a', now);
         assert_eq!(shown(&a), before);
         // Nothing to switch to, so an empty board never comes up.
