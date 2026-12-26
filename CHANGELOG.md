@@ -4,6 +4,10 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-26
+
+prlane 0.1.4 makes the two big numbers easier to tell apart and lets them roll evenly. Settings and saved files stay as they are. The colors of the monthly count have changed, so a number you know may have another color now.
+
 ### Added
 
 - `prlane demo` has a personal repository, so that `a` shows what it does there too.
@@ -89,7 +93,8 @@ First release.
 - Repositories can be excluded, and pull requests put on hold.
 - English and Japanese.
 
-[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.0...v0.1.2
 [0.1.0]: https://github.com/Hiro-Chiba/prlane/releases/tag/v0.1.0
