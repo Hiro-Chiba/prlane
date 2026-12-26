@@ -13,17 +13,22 @@ const LEVELS: [(u32, Paint); 5] = [
     (500, Paint::Rainbow),
 ];
 
+/// Half a row is the smallest step there is, and a digit has only six of them.
+/// Spread over a longer time or a curve they are seen one by one, so all digits
+/// move together at this beat.
+const BEAT_MS: u64 = 60;
 /// One digit rolls this long, and each digit to the left starts a bit later.
-pub const ROLL_MS: u64 = 1_400;
-const LATER_MS: u64 = 180;
+pub const ROLL_MS: u64 = STEP as u64 * BEAT_MS;
+const LATER_MS: u64 = 2 * BEAT_MS;
 /// Making room for one more digit, or closing up after one less.
-const SHIFT_MS: u64 = 360;
+const SHIFT_MS: u64 = WIDE as u64 * BEAT_MS;
 /// The rainbow passes a place once in this time, and is this many cells wide.
 const FLOW_MS: u64 = 6_000;
 const FLOW_CELLS: f32 = 18.0;
-/// A roll has six steps, so more frames would show nothing new. The rainbow
-/// goes on for as long as the board is in use, so it takes fewer.
-const ROLL_FRAME_MS: u64 = 16;
+/// The least time between frames of a roll, and how closely they meet the beat.
+/// The rainbow goes on for as long as the board is in use, so it takes fewer.
+const ROLL_FRAME_MS: u64 = 15;
+const ROLL_NEAR_MS: usize = 3;
 const FLOW_FRAME_MS: u64 = 33;
 
 /// Dots of a digit, three by five, and one empty row until the next digit.
@@ -111,10 +116,6 @@ fn part(now: u64, start: u64, length: u64) -> f32 {
     (now.saturating_sub(start) as f32 / length as f32).min(1.0)
 }
 
-fn soft(t: f32) -> f32 {
-    t * t * (3.0 - 2.0 * t)
-}
-
 impl Number {
     pub fn plain(color: Rgb) -> Number {
         Number {
@@ -188,7 +189,7 @@ impl Number {
         let (big, small) = (self.big(now), self.small(now));
         let last = flow.unwrap_or(u64::MAX).min(self.end() - now);
         let step = (ROLL_FRAME_MS..last)
-            .step_by(ROLL_FRAME_MS as usize)
+            .step_by(ROLL_NEAR_MS)
             .find(|ms| self.big(now + ms) != big || self.small(now + ms) != small);
         Some(step.unwrap_or(last))
     }
@@ -202,7 +203,7 @@ impl Number {
         } else {
             self.start
         };
-        let k = soft(part(now, begin, SHIFT_MS));
+        let k = part(now, begin, SHIFT_MS);
         let len = a.len() as f32 + (b.len() as f32 - a.len() as f32) * k;
         (0..a.len().max(b.len()))
             .map(|i| {
@@ -210,7 +211,7 @@ impl Number {
                 Place {
                     old: a.get(i).copied(),
                     new: b.get(i).copied(),
-                    k: soft(part(now, self.start + self.delay(i), ROLL_MS)),
+                    k: part(now, self.start + self.delay(i), ROLL_MS),
                     x: (f32::from(WIDE) * (len - 1.0 - i as f32)).round().max(0.0) as u16,
                 }
             })
@@ -229,7 +230,7 @@ impl Number {
     /// The color of a digit that stays while the others roll.
     fn blend(&self, x: u16, now: u64) -> Rgb {
         let length = self.rolled().saturating_sub(self.start).max(1);
-        let k = soft(part(now, self.start, length));
+        let k = part(now, self.start, length);
         mix(self.color(self.from, x), self.color(self.to, x), k)
     }
 
@@ -364,6 +365,27 @@ mod tests {
         }
     }
 
+    /// Uneven steps look like dropped frames.
+    #[test]
+    fn all_digits_move_at_one_beat() {
+        for (a, b) in [(48, 49), (99, 100), (299, 300), (100, 99)] {
+            let n = rolling(a, b);
+            let shape = |t| n.big(t).iter().map(|c| (c.x, c.y)).collect::<Vec<_>>();
+            let steps: Vec<u64> = (1..=n.end())
+                .filter(|&t| shape(t) != shape(t - 1) || picture(&n, t) != picture(&n, t - 1))
+                .collect();
+            assert!(steps.len() >= STEP as usize, "{a} to {b}: {steps:?}");
+            for pair in steps.windows(2) {
+                let gap = pair[1] - pair[0];
+                let late = gap % BEAT_MS;
+                assert!(
+                    gap <= 2 * BEAT_MS + 1 && late.min(BEAT_MS - late) <= 1,
+                    "{a} to {b}: {steps:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_last_digit_goes_first() {
         let n = rolling(299, 300);
@@ -376,7 +398,7 @@ mod tests {
     #[test]
     fn news_waits_for_the_end_of_a_roll() {
         let mut n = rolling(48, 49);
-        n.aim(50, true, 200, true, true);
+        n.aim(50, true, ROLL_MS / 2, true, true);
         assert_eq!(n.to, 49);
         n.aim(50, true, ROLL_MS, true, true);
         assert_eq!((n.from, n.to, n.start), (49, 50, ROLL_MS));
