@@ -4,6 +4,10 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+### Changed
+
+- The big number rolls at an even, quicker beat, 0.36 seconds for each digit instead of 1.4. It has only six steps, and spread over a longer time they were seen one by one.
+
 ## [0.1.3] - 2026-12-26
 
 prlane 0.1.3 shortens the way from reading a comment to working on it, and cards move in a calmer way. Settings and saved files stay as they are. In the details, `h`, `l`, and the left and right arrows now go to other cards. They did nothing there before.
