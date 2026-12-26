@@ -113,6 +113,10 @@ class FakeGithub:
             return 401, {}, {"message": "Bad credentials"}
         if self.mode == "broken":
             return 502, {}, {}
+        for needed in re.findall(r"\$(\w+): [^,)]*!", query):
+            if v.get(needed) is None:
+                why = f"Variable ${needed} was provided invalid value"
+                return 200, {}, {"errors": [{"message": why}]}
         cost = 1
         page = lambda state: {
             "pageInfo": {"hasNextPage": False, "endCursor": None},

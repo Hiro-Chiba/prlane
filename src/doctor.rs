@@ -34,6 +34,7 @@ pub fn run(cfg: &Config, host: &str, paths: &Paths) -> Result<String, String> {
             json!({
                 "open": "is:pr is:open archived:false author:@me sort:updated-desc",
                 "merged": merged(day_start(t)), "month": merged(month_start(t)),
+                "ours": "", "limited": false,
                 "first": query::LIST_PAGE,
             }),
         )
