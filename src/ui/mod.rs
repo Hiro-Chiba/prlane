@@ -261,8 +261,8 @@ fn events(
             term.draw(|f| draw::draw(f, app, now, t))?;
             execute!(io::stdout(), EndSynchronizedUpdate)?;
         }
-        let wait = match before.or(app.frame_ms(t)) {
-            Some(frame) => Duration::from_millis(frame.saturating_sub(ms(&clock) - t)),
+        let wait = match app.frame_ms(t).or(before) {
+            Some(frame) => Duration::from_millis(t + frame).saturating_sub(clock.elapsed()),
             None => until(app.next_change(now)),
         };
         stale = true;

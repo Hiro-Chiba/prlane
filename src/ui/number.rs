@@ -165,11 +165,17 @@ impl Number {
 
     /// How long a frame may stay, when it does not stay for good.
     pub fn frame_ms(&self, now: u64) -> Option<u64> {
-        if self.is_rolling(now) {
-            Some(ROLL_FRAME_MS)
-        } else {
-            self.flowing.then_some(FLOW_FRAME_MS)
+        let flow = self.flowing.then_some(FLOW_FRAME_MS);
+        if !self.is_rolling(now) {
+            return flow;
         }
+        // Frames in between would show nothing new.
+        let (big, small) = (self.big(now), self.small(now));
+        let last = flow.unwrap_or(u64::MAX).min(self.end() - now);
+        let step = (ROLL_FRAME_MS..last)
+            .step_by(ROLL_FRAME_MS as usize)
+            .find(|ms| self.big(now + ms) != big || self.small(now + ms) != small);
+        Some(step.unwrap_or(last))
     }
 
     fn places(&self, now: u64) -> Vec<Place> {
