@@ -84,8 +84,10 @@ fn merge(p: &mut Pr, at: Ts) {
 }
 
 /// Today's merges stay today even when the demo runs just after midnight.
+/// Moving them all to midnight would lose their order, so the times shrink.
 fn earlier_today(now: Ts, ago: i64) -> Ts {
-    (now - ago).max(day_start(now))
+    let today = (now - day_start(now)).min(4 * HOUR);
+    now - ago * today / (4 * HOUR)
 }
 
 fn prs(now: Ts, t: &Sample) -> Vec<Pr> {

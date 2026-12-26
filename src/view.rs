@@ -90,6 +90,19 @@ mod tests {
     }
 
     #[test]
+    fn the_demo_keeps_its_order_at_any_time_of_day() {
+        let start = day_start(crate::text::now());
+        for after in [60, 3_600, 3 * 3_600, 12 * 3_600] {
+            let now = start + after;
+            let (b, _) = crate::demo::board(now, crate::ui_labels::choose(Some("en")));
+            let merged = &columns(&b, &Local::default(), now)[Column::Merged.index()];
+            let numbers: Vec<_> = merged.iter().map(|&i| b.prs[i].number).collect();
+            assert_eq!(numbers, [12, 29], "{after}");
+            assert!(merged.iter().all(|&i| merged_today(&b.prs[i], now)));
+        }
+    }
+
+    #[test]
     fn today_begins_at_midnight() {
         let now = crate::text::now();
         let (board, _) = demo::board(now, crate::ui_labels::choose(Some("ja")));

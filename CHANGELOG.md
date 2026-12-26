@@ -4,6 +4,10 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-27
+
+prlane 0.1.5 speaks four more languages. Settings and saved files stay as they are. If your terminal is set to one of these languages, the board changes to it after the upgrade, and `prlane config --lang en` brings English back. No native speaker has read the new words yet, so corrections are welcome.
+
 ### Added
 
 - Korean, Portuguese, Russian, and Simplified Chinese. The board follows the language of the terminal, or `prlane config --lang` with `ko`, `pt`, `ru`, or `zh-cn`. Spellings such as `zh_CN` and `pt-BR` work too.
@@ -11,6 +15,7 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 ### Fixed
 
 - Words with accents, and words in Cyrillic or Korean letters, are no longer broken in the middle when a title or comment wraps.
+- `prlane demo` keeps the order of the merged cards in the first hours after midnight.
 
 ## [0.1.4] - 2026-12-26
 
@@ -101,7 +106,8 @@ First release.
 - Repositories can be excluded, and pull requests put on hold.
 - English and Japanese.
 
-[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.0...v0.1.2
