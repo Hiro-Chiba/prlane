@@ -58,7 +58,7 @@ Wait for the checks and all four builds, then approve the `release` environment.
 
 While the repository is private, CI runs on Linux only to save minutes. Run it by hand on every system with `gh workflow run ci.yml`.
 
-1. Record the images again with `assets/record.sh` if the screen changed, set the date in `CHANGELOG.md`, and wait for CI on `main`.
+1. Record the images again with `assets/record.py` if the screen changed, set the date in `CHANGELOG.md`, and wait for CI on `main`.
 2. Publish by hand: `cargo login`, then `cargo publish --locked`. A published version can never be replaced.
 3. Make the repository public. The images and links in the READMEs work from then on.
 4. Add the trusted publisher and the `release` environment as described above.
