@@ -4,6 +4,10 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-26
+
+prlane 0.1.3 shortens the way from reading a comment to working on it, and cards move in a calmer way. Settings and saved files stay as they are. In the details, `h`, `l`, and the left and right arrows now go to other cards. They did nothing there before.
+
 ### Added
 
 - In the details, `n` and `N` mark the comment or failed check they go to, and `o` opens that one on GitHub. Without a mark `o` opens the pull request, as before.
@@ -76,6 +80,7 @@ First release.
 - Repositories can be excluded, and pull requests put on hold.
 - English and Japanese.
 
-[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.0...v0.1.2
 [0.1.0]: https://github.com/Hiro-Chiba/prlane/releases/tag/v0.1.0
