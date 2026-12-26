@@ -1406,7 +1406,7 @@ mod tests {
         );
     }
 
-    /// Representative windows, in both languages: every lane can be told
+    /// Representative windows, in every language: every lane can be told
     /// apart, and the reason on a card is never cut.
     #[test]
     fn names_and_reasons_stay_whole() {
@@ -1445,6 +1445,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_key_of_the_board_fits_80_columns() {
+        let now = text::now();
+        for lang in ui_labels::codes() {
+            let mut a = app(now);
+            a.labels = ui_labels::choose(Some(lang));
+            let s = shot(&mut a, 80, 24, now, 0).join("\n");
+            for (key, what) in a.labels.footer.iter().chain([&a.labels.footer_quit]) {
+                assert!(s.contains(&format!("{key} {what}")), "{lang} {key}\n{s}");
+            }
+        }
+    }
+
     /// The narrowest lane of a full board leaves 14 cells for a line. The
     /// reason and the wait both fit there, whatever they are.
     #[test]
@@ -1473,7 +1486,7 @@ mod tests {
                 Approved,
                 NoReviewNeeded,
             ] {
-                for wait in [23 * 3_600, 260 * 86_400] {
+                for wait in [0, 59 * 60, 23 * 3_600, 260 * 86_400] {
                     let mut pr = base.clone();
                     pr.reason = Some(reason);
                     pr.since = now - wait;
@@ -1487,7 +1500,13 @@ mod tests {
             }
             // The ones that the cards above cannot show.
             let s = &l.short;
-            let room = 14 - 1 - width(&(l.hours)(23));
+            let ages = [
+                l.now.to_owned(),
+                (l.minutes)(59),
+                (l.hours)(23),
+                (l.days)(260),
+            ];
+            let room = 14 - 1 - ages.iter().map(|a| width(a)).max().unwrap();
             for name in [
                 (s.parent_first)(142),
                 (s.comments)(12),

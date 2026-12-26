@@ -4,6 +4,14 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+
+- Korean, Portuguese, Russian, and Simplified Chinese. The board follows the language of the terminal, or `prlane config --lang` with `ko`, `pt`, `ru`, or `zh-cn`. Spellings such as `zh_CN` and `pt-BR` work too.
+
+### Fixed
+
+- Words with accents, and words in Cyrillic or Korean letters, are no longer broken in the middle when a title or comment wraps.
+
 ## [0.1.4] - 2026-12-26
 
 prlane 0.1.4 makes the two big numbers easier to tell apart and lets them roll evenly. Settings and saved files stay as they are. The colors of the monthly count have changed, so a number you know may have another color now.

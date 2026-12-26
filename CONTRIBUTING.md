@@ -68,4 +68,8 @@ Every word on the screen is in `src/ui_labels`, one file per language.
 4. Run `cargo test`. The tests draw every size in every language, and say which reasons do not fit into a narrow lane.
 5. Look at `LANG=fr_FR.UTF-8 cargo run -- demo` in a narrow and a wide window.
 
+Look words up instead of guessing them. The translations follow the GitHub documentation in each language, the time units and plural rules of Unicode CLDR, and the localization style guides of Microsoft, and leave them only where developers clearly say something else.
+
+Korean, Portuguese, Russian, and Simplified Chinese were translated without a native speaker. When a phrase sounds wrong or unnatural, a pull request that changes only that phrase is just as welcome, and so is an issue with a better wording.
+
 A translation of the README or the user guide is welcome, but not needed.

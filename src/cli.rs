@@ -5,7 +5,7 @@ use crate::runner::{self, Runner, Update};
 use crate::status::{self, Ask};
 use crate::ui_labels::{self, Labels};
 use crate::{doctor, text, ui};
-use clap::builder::PossibleValuesParser;
+use clap::builder::{PossibleValue, PossibleValuesParser};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, value_parser};
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
@@ -104,7 +104,17 @@ fn command(l: &'static Labels) -> Command {
                     Arg::new("lang")
                         .long("lang")
                         .value_name("CODE")
-                        .value_parser(PossibleValuesParser::new(ui_labels::codes()))
+                        .value_parser(PossibleValuesParser::new(
+                            ui_labels::codes().into_iter().map(
+                                // Spellings of a locale, which --help leaves out.
+                                |code| match code {
+                                    "zh-cn" => PossibleValue::new(code).aliases(["zh_cn", "zh"]),
+                                    "pt" => PossibleValue::new(code).aliases(["pt_br", "pt-br"]),
+                                    _ => PossibleValue::new(code),
+                                },
+                            ),
+                        ))
+                        .ignore_case(true)
                         .help(l.cli_config_lang),
                 ),
         )
@@ -218,7 +228,7 @@ fn config(paths: &Paths, mut cfg: Config, a: &ArgMatches) -> Result<(), String> 
     }
     cfg.ascii = on("ascii").unwrap_or(cfg.ascii);
     if let Some(c) = a.get_one::<String>("lang") {
-        cfg.lang = Some(c.clone());
+        cfg.lang = ui_labels::code(c).map(str::to_owned);
     }
     let l = cfg.labels();
     if cfg != before {

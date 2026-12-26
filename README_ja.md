@@ -89,6 +89,8 @@ prlane config --animation off        # カードの動きを止める
 prlane config --lang en              # 英語で表示する
 ```
 
+画面は英語、日本語、韓国語、ポルトガル語、ロシア語、簡体字中国語に対応し、ターミナルの言語に合わせて切り替わります。日本語と英語以外の4言語は母語話者の確認を受けていないため、[訳の修正](CONTRIBUTING.md#adding-a-language)を歓迎します。
+
 ## Contributing
 
 機能追加のアイデア、挙動の改善、不具合の報告・修正を歓迎しています。[Issue](https://github.com/Hiro-Chiba/prlane/issues)や[Pull Request](https://github.com/Hiro-Chiba/prlane/pulls)でお気軽にご提案ください。開発時は[CONTRIBUTING.md](CONTRIBUTING.md)（英語）をご覧ください。

@@ -159,7 +159,7 @@ prlane config --animation off
 prlane config --density compact   # auto, compact, or roomy
 prlane config --mouse off
 prlane config --ascii on      # For terminals that draw lines two cells wide
-prlane config --lang ja       # en or ja. Follows LANG by default
+prlane config --lang ja       # en, ja, ko, pt, ru, or zh-cn. Follows LANG by default
 ```
 
 These can be changed in the file:
