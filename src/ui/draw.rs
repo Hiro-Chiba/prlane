@@ -9,6 +9,7 @@ use crate::status::card_line;
 use crate::talk::{self, Item, State};
 use crate::text::{self, Ts, fit, short_span, width, wrap};
 use crate::ui::app::{App, Hit, LIT_SECS, Mode};
+use crate::ui::can_open;
 use crate::ui::motion::Spot;
 use crate::ui::number::{Cell, Rgb};
 use crate::ui::theme::{Depth, Theme, Tone};
@@ -19,6 +20,10 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 
 const CARD_ROWS: u16 = 3;
+/// Cells of a big digit, with the gap behind it.
+const BIG_DIGIT: u16 = 4;
+/// Lines of code above a comment. The one it is about is the last.
+const CODE_LINES: usize = 3;
 const MIN_WIDTH: u16 = 24;
 const MIN_HEIGHT: u16 = 9;
 /// Lanes of 19 cells. Every reason fits there without being cut.
@@ -316,6 +321,16 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
         .filter(|p| view::merged_today(p, now) && scope.includes(&p.repo))
         .count();
     let today = (l.today_merged)(today);
+    let open = app.open_count();
+    let count = open.and_then(|n| u32::try_from(n).ok());
+    app.open.aim(
+        count.unwrap_or(0),
+        count.is_some(),
+        ms,
+        app.cfg.animation,
+        false,
+    );
+    let both = open.map(|n| format!("{}{SEP}{today}", (l.open_count)(n)));
 
     let (tone, state) = if let Some(e) = &app.pulse.error {
         let wait = app.pulse.next_try_at - now;
@@ -369,6 +384,27 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
             big_number(p, area.x, area.y + 1, &app.number.big(ms), t);
         }
         let r = area.right();
+        // Beside it where there is room, or else in words.
+        let digits = count.map_or(0, |n| n.to_string().len() as u16 * BIG_DIGIT);
+        let x = area.x + (width(l.month_merged) as u16).max(4 * BIG_DIGIT) + 3;
+        let beside = x + (width(l.open) as u16).max(digits) + 3;
+        let right = [
+            width(&who) + 1 + width(&repos),
+            width(&today),
+            width(&state),
+        ];
+        let right = right.into_iter().max().unwrap_or(0) as u16;
+        let today = if count.is_some() && beside + right <= r {
+            p.put(x, area.y, l.open, area.width, muted);
+            if p.ascii {
+                small_number(p, x, area.y + 1, &app.open.small(ms), t);
+            } else {
+                big_number(p, x, area.y + 1, &app.open.big(ms), t);
+            }
+            today
+        } else {
+            both.unwrap_or(today)
+        };
         p.right(
             r,
             area.y,
@@ -388,8 +424,12 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
             let left = usize::from(room) - width(&state);
             // Numbers for a part of the repositories say so where there is room.
             let full = limited.map(|s| format!("{today}{SEP}{s}"));
+            let all = both
+                .as_ref()
+                .and_then(|b| Some(format!("{b}{SEP}{}", limited?)));
             let fits = |s: &&String| width(s) + 2 <= left;
-            if let Some(s) = full.iter().chain([&today]).find(fits) {
+            let texts = all.iter().chain(&full).chain(&both).chain([&today]);
+            if let Some(s) = texts.into_iter().find(fits) {
                 p.put(x, area.y, s, left as u16, muted);
             }
         } else {
@@ -772,7 +812,7 @@ fn footer(p: &mut Pen, app: &App, area: Rect, now: Ts) {
         }
         Mode::Detail { id, .. } => {
             with_more = l.detail_footer.to_vec();
-            if app.anchors.len() > 1 {
+            if !app.anchors.is_empty() {
                 with_more.push(l.detail_next);
             }
             let pr = app.find(id);
@@ -818,6 +858,7 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
     let mut of = String::new();
     let mut top = 0;
     let mut anchors = Vec::new();
+    let mut chosen = None;
     let mut lane = "";
     let (title, tone) = match &app.mode {
         Mode::Help => {
@@ -846,12 +887,25 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
             top = (at + 1).saturating_sub(usize::from(r.height.saturating_sub(2)));
             (l.repos_title.to_owned(), Tone::Red)
         }
-        Mode::Detail { id, top: scroll } => {
+        Mode::Detail {
+            id,
+            top: scroll,
+            at: gone_to,
+        } => {
             let Some(pr) = app.find(id) else { return };
             let w = usize::from(inner).min(READING_WIDTH);
             let (all, at) = detail(app, pr, w, now);
             (lines, links) = all.into_iter().unzip();
-            anchors = at;
+            chosen = gone_to.filter(|i| *i < at.len());
+            if let Some(i) = chosen {
+                for (_, style) in &mut lines[at[i]] {
+                    *style = style.patch(t.chosen());
+                }
+            }
+            anchors = at
+                .into_iter()
+                .map(|line| (line, links[line].clone()))
+                .collect();
             of.clone_from(id);
             let page = usize::from(r.height.saturating_sub(2));
             top = (*scroll).min(lines.len().saturating_sub(page));
@@ -898,9 +952,14 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
             // Its lines are not worth counting, but its comments are.
             scroll_bar(p, app, r, tone, (top, below, rows));
             let all = anchors.len();
-            let at = match below {
-                0 => all,
-                _ => anchors.iter().take_while(|a| **a <= top).count().max(1),
+            let at = match (chosen, below) {
+                (Some(i), _) => i + 1,
+                (_, 0) => all,
+                _ => anchors
+                    .iter()
+                    .take_while(|(line, _)| *line <= top)
+                    .count()
+                    .max(1),
             };
             let s = format!(" {at}/{all} ");
             if all > 1 && width(&s) + 4 <= r.width.into() {
@@ -917,7 +976,31 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
     app.hits.extend(hits);
 }
 
-/// The lines, and where each comment begins.
+/// The last lines of the code that a comment is about, moved to the left
+/// together. The sign of a changed line stays in front.
+fn code(diff: &str) -> Vec<String> {
+    let lines: Vec<String> = diff
+        .lines()
+        .filter(|s| !s.starts_with("@@") && !s.trim().is_empty())
+        .map(|s| s.replace('\t', "    "))
+        .collect();
+    let last = &lines[lines.len().saturating_sub(CODE_LINES)..];
+    let split = |s: &str| {
+        let sign = s.chars().next().filter(|c| "+- ".contains(*c));
+        let rest = if sign.is_some() { &s[1..] } else { s };
+        (sign.unwrap_or(' '), rest.to_owned())
+    };
+    let blanks = |s: &str| s.len() - s.trim_start_matches(' ').len();
+    let cut = last.iter().map(|s| blanks(&split(s).1)).min().unwrap_or(0);
+    last.iter()
+        .map(|s| {
+            let (sign, rest) = split(s);
+            format!("{sign} {}", &rest[cut..])
+        })
+        .collect()
+}
+
+/// The lines, and where each failed check and comment begins.
 fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
     let (l, t) = (app.labels, app.theme);
     let plain = Style::new();
@@ -984,8 +1067,22 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
         }
     }
     let mut name = l.detail_checks;
+    let mut anchors = Vec::new();
     for c in &pr.failed_checks {
-        field(&mut out, name, c.name.clone(), t.fg(Tone::Red));
+        let first = out.len();
+        let mut style = t.fg(Tone::Red);
+        if app.cfg.mouse {
+            style = style.add_modifier(Modifier::UNDERLINED);
+        }
+        field(&mut out, name, c.name.clone(), style);
+        // Checks of other services have addresses anywhere, and those are not
+        // opened. GitHub has a page that leads there.
+        let url = c.url.clone().filter(|u| can_open(u, &app.board.host));
+        let url = url.unwrap_or_else(|| format!("{}/checks", pr.url));
+        for line in &mut out[first..] {
+            line.1 = Some(url.clone());
+        }
+        anchors.push(first);
         name = "";
     }
     let arrow = if t.ascii { "->" } else { "→" };
@@ -999,7 +1096,6 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
             None,
         ));
     };
-    let mut anchors = Vec::new();
     let whole = app.talk.as_ref().filter(|(id, _)| *id == pr.id);
     let whole = whole.and_then(|(_, t)| t.as_ref());
     let (open, rest) = whole.map(|t| t.split()).unwrap_or_default();
@@ -1032,6 +1128,13 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
                     out.push((vec![(h, link)], url.clone()));
                 }
                 out.push((vec![(when, link)], url.clone()));
+            }
+            if n == 0 && i.state == State::Waiting {
+                for line in code(i.diff.as_deref().unwrap_or_default()) {
+                    let bar = if t.ascii { "|" } else { "│" };
+                    let line = fit(&line, short.saturating_sub(2), t.ascii);
+                    out.push((vec![(format!("  {bar} {line}"), muted)], url.clone()));
+                }
             }
             if n == 0 && i.left_out > 0 {
                 let more = format!("  {}", (l.on_github)(i.left_out));
@@ -1211,6 +1314,7 @@ mod tests {
                     a.mode = Mode::Detail {
                         id: a.board.prs[0].id.clone(),
                         top: 999,
+                        at: None,
                     };
                     shot(&mut a, w, h, now, 0);
                     a.mode = Mode::Hold {
@@ -1595,14 +1699,14 @@ mod tests {
             let mut a = reading(past(n, "短い", now), now);
             let (_, s) = press(&mut a, KeyCode::Char('n'));
             assert!(
-                !s.contains(&format!("/{n} ")) && !s.contains("次の指摘"),
+                !s.contains(&format!("/{n} ")) && s.contains("次へ") == (n > 0),
                 "{s}"
             );
             assert_eq!(s.contains("これまで"), n > 0);
         }
         let mut a = reading(past(30, "一つ目の行\n\n\tcode", now), now);
         let (_, s) = press(&mut a, KeyCode::Home);
-        assert!(s.contains(" 1/30 ") && s.contains("次の指摘"), "{s}");
+        assert!(s.contains(" 1/30 ") && s.contains("次へ"), "{s}");
         let mut last = 0;
         for i in 1..=20 {
             let (top, s) = press(&mut a, KeyCode::Char('n'));
@@ -1627,6 +1731,114 @@ mod tests {
         for k in ['N', 'k', 'b'] {
             assert_eq!(press(&mut a, KeyCode::Char(k)).0, 0);
         }
+    }
+
+    /// The page of the pull request, until a comment or a check is chosen.
+    #[test]
+    fn what_was_gone_to_opens() {
+        let now = text::now();
+        let open = |a: &mut App| {
+            shot(a, 100, 60, now, 0);
+            match a.key(KeyEvent::from(KeyCode::Char('o')), now) {
+                Some(Action::Open(url)) => url,
+                other => panic!("{other:?}"),
+            }
+        };
+        let press = |a: &mut App, k| {
+            shot(a, 100, 60, now, 0);
+            a.key(KeyEvent::from(k), now);
+        };
+        let page = "https://github.com/example/web-app/pull/142";
+        // All of them are in view, so nothing scrolls.
+        let mut a = reading(past(3, "x", now), now);
+        assert_eq!(open(&mut a), page);
+        for i in [0, 1, 2, 2] {
+            press(&mut a, KeyCode::Char('n'));
+            assert_eq!(open(&mut a), format!("{page}#r{i}"));
+        }
+        press(&mut a, KeyCode::Char('N'));
+        assert_eq!(open(&mut a), format!("{page}#r1"));
+        press(&mut a, KeyCode::Char('j'));
+        assert_eq!(open(&mut a), page);
+
+        // Only addresses of GitHub, and else the page with all checks.
+        let run = "https://github.com/example/web-app/actions/runs/1/job/2";
+        for (url, want) in [
+            (Some(run), run.to_owned()),
+            (Some("https://ci.example/1"), format!("{page}/checks")),
+            (None, format!("{page}/checks")),
+        ] {
+            let mut a = app(now);
+            let id = a.current().unwrap().id.clone();
+            let mut b = (*a.board).clone();
+            let pr = b.prs.iter_mut().find(|p| p.id == id).unwrap();
+            pr.failed_checks = vec![crate::model::Check {
+                name: "unit-test".into(),
+                url: url.map(Into::into),
+            }];
+            a.set_board(Arc::new(b), now);
+            press(&mut a, KeyCode::Enter);
+            press(&mut a, KeyCode::Char('n'));
+            assert_eq!(open(&mut a), want);
+        }
+    }
+
+    #[test]
+    fn the_details_go_on_to_the_other_cards_of_the_lane() {
+        let now = text::now();
+        let mut a = app(now);
+        let all: Vec<u32> = a.cols[0].iter().map(|&i| a.board.prs[i].number).collect();
+        assert_eq!(all.len(), 3);
+        a.key(KeyEvent::from(KeyCode::Enter), now);
+        let mut seen = Vec::new();
+        for k in ['h', 'l', 'l', 'l', 'h'] {
+            a.key(KeyEvent::from(KeyCode::Char(k)), now);
+            let Mode::Detail { id, .. } = &a.mode else {
+                panic!("closed")
+            };
+            seen.push(a.find(id).unwrap().number);
+        }
+        assert_eq!(seen, [all[0], all[1], all[2], all[2], all[1]]);
+        // The board goes on from the last one.
+        a.key(KeyEvent::from(KeyCode::Esc), now);
+        assert_eq!(a.current().unwrap().number, all[1]);
+    }
+
+    #[test]
+    fn code_stands_above_its_comment() {
+        let hunk = "@@ -1,4 +1,5 @@\n fn main() {\n     let a = 1;\n+    let b = a;\n\n-\told();\n";
+        assert_eq!(code(hunk), ["  let a = 1;", "+ let b = a;", "- old();"]);
+        assert_eq!(code("+値"), ["+ 値"]);
+        assert_eq!(code("値"), ["  値"]);
+        assert!(code("").is_empty() && code("@@ -1 +1 @@").is_empty());
+
+        let now = text::now();
+        let l = ui_labels::choose(Some("en"));
+        let (b, _) = demo::board(now, l);
+        let mut a = reading(demo::talk(&b.prs[0], now, l).unwrap(), now);
+        let s = shot(&mut a, 100, 60, now, 0).join("\n");
+        let at = |what: &str| s.find(what).unwrap_or_else(|| panic!("{what}\n{s}"));
+        assert!(at("filter.ts:24") < at("+ const found"), "{s}");
+        assert!(at("+ const found") < at(l.sample.empty_query), "{s}");
+    }
+
+    /// Beside the big number where there is room, and else in words.
+    #[test]
+    fn open_ones_are_counted_too() {
+        let now = text::now();
+        let mut a = app(now);
+        let s = shot(&mut a, 120, 30, now, 0);
+        assert!(s[0].contains("今月のマージ数") && s[0].contains("オープン"));
+        assert!(!s.join("").contains("オープン7件"));
+        let s = shot(&mut a, 46, 30, now, 0).join("\n");
+        assert!(s.contains("オープン7件"), "{s}");
+        let s = shot(&mut a, 120, 15, now, 0);
+        assert!(s[0].contains("オープン7件"), "{}", s[0]);
+        assert_eq!(a.open_count(), Some(7));
+        // Repositories that are left out do not count.
+        a.cfg.exclude = vec!["example/web-app".into()];
+        a.arrange(now);
+        assert!(a.open_count() < Some(7));
     }
 
     /// Nothing is left out without a word, at any size.
@@ -2103,6 +2315,7 @@ mod tests {
         a.mode = Mode::Detail {
             id: pr.id.clone(),
             top: 0,
+            at: None,
         };
     }
 

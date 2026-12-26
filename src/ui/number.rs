@@ -81,6 +81,8 @@ pub struct Cell {
 
 #[derive(Debug, Default)]
 pub struct Number {
+    /// One color for every number, instead of the levels.
+    plain: Option<Rgb>,
     known: bool,
     from: u32,
     to: u32,
@@ -114,6 +116,17 @@ fn soft(t: f32) -> f32 {
 }
 
 impl Number {
+    pub fn plain(color: Rgb) -> Number {
+        Number {
+            plain: Some(color),
+            ..Number::default()
+        }
+    }
+
+    fn paint(&self, n: u32) -> Paint {
+        self.plain.map_or_else(|| paint(n), Paint::Plain)
+    }
+
     /// Tells the number of now. Without `animate` it is simply there, and so is
     /// the first one. One that comes during a roll waits for its end.
     /// `flowing` is whether a rainbow may move.
@@ -131,7 +144,9 @@ impl Number {
             }
         }
         self.known = known;
-        let shown = [self.from, self.to].map(paint).contains(&Paint::Rainbow);
+        let shown = [self.from, self.to]
+            .map(|n| self.paint(n))
+            .contains(&Paint::Rainbow);
         self.flowing = flowing && animate && shown;
     }
 
@@ -203,7 +218,7 @@ impl Number {
     }
 
     fn color(&self, n: u32, x: u16) -> Rgb {
-        match paint(n) {
+        match self.paint(n) {
             Paint::Plain(c) => c,
             Paint::Rainbow => {
                 rainbow(f32::from(x) / FLOW_CELLS - self.flow as f32 / FLOW_MS as f32)

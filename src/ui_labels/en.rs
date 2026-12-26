@@ -15,6 +15,8 @@ pub const LABELS: Labels = Labels {
     columns_tab: ["Action", "Review", "Ready", "Today"],
     merged: "merged",
     month_merged: "Merged this month",
+    open: "Open",
+    open_count: |n| format!("{n} open"),
     all_repos: "all repositories",
     excluded_count: |n| plural(n, "repository excluded", "repositories excluded"),
     organizations_only: "your organizations only",
@@ -131,7 +133,7 @@ pub const LABELS: Labels = Labels {
     footer_quit: ("q", "quit"),
     help_title: "Help",
     help: &[
-        ("h l ← →", "change lane"),
+        ("h l ← →", "change lane, or card in the details"),
         ("j k ↑ ↓", "choose a card, scroll"),
         ("wheel", "scroll the lane"),
         ("click", "open the pull request, on its number and title"),
@@ -139,6 +141,7 @@ pub const LABELS: Labels = Labels {
         ("g G", "first or last card"),
         ("enter", "show details"),
         ("o", "open in the browser"),
+        ("n N", "next or previous comment, which o opens"),
         ("p", "put on hold, or resume"),
         ("d", "mark follow-ups done, or undo"),
         ("a", "only repositories of your organizations, or all"),
@@ -160,7 +163,7 @@ pub const LABELS: Labels = Labels {
     review_changes: "changes requested",
     review_pending: "requested",
     detail_history: "Earlier",
-    detail_next: ("n", "next comment"),
+    detail_next: ("n", "next"),
     review_dismissed: "dismissed",
     bot: "bot",
     talk_waiting: "to answer",
@@ -180,7 +183,12 @@ pub const LABELS: Labels = Labels {
             plural(n, "older comment", "older comments")
         )
     },
-    detail_footer: &[("jk", "scroll"), ("o", "open"), ("esc", "back")],
+    detail_footer: &[
+        ("jk", "scroll"),
+        ("hl", "cards"),
+        ("o", "open"),
+        ("esc", "back"),
+    ],
     detail_done: ("d", "mark follow-ups done"),
     detail_undo: ("d", "reopen follow-ups"),
 

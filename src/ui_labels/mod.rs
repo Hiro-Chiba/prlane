@@ -17,6 +17,8 @@ pub struct Labels {
     pub columns_tab: [&'static str; 4],
     pub merged: &'static str,
     pub month_merged: &'static str,
+    pub open: &'static str,
+    pub open_count: fn(usize) -> String,
     pub all_repos: &'static str,
     pub excluded_count: fn(usize) -> String,
     pub organizations_only: &'static str,
@@ -107,7 +109,7 @@ pub struct Labels {
     pub review_pending: &'static str,
     /// What was answered, resolved or only said.
     pub detail_history: &'static str,
-    /// Added when there are several comments.
+    /// Added when there are comments or failed checks.
     pub detail_next: (&'static str, &'static str),
     pub review_dismissed: &'static str,
     pub bot: &'static str,

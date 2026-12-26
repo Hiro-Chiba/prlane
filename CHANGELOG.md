@@ -4,6 +4,13 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+
+- In the details, `n` and `N` mark the comment or failed check they go to, and `o` opens that one on GitHub. Without a mark `o` opens the pull request, as before.
+- Up to three lines of the code stand above each comment that waits for you.
+- `h` and `l` go to the other cards of the lane without closing the details.
+- The number of open pull requests stands beside the merges of this month.
+
 ### Changed
 
 - Cards slide in an even rhythm, and the time depends on how far they go, from 0.24 to 0.9 seconds instead of always 0.9. A card that changes lanes goes straight across first and then to its row, instead of down a staircase. Making room for one card used to stop for up to 0.19 seconds before the last step.

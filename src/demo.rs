@@ -188,6 +188,18 @@ pub fn board(now: Ts, l: &Labels) -> (Board, Pulse) {
     )
 }
 
+/// Code that the comments of the demo are about, by the number of the line.
+const DIFFS: [(u32, &str); 2] = [
+    (
+        24,
+        "@@ -20,4 +20,5 @@\n   const words = text.trim().split(\" \");\n+  const found = items.filter((i) => matches(i, words));",
+    ),
+    (
+        58,
+        "@@ -55,2 +55,4 @@\n+function matches(item: Item, words: string[]) {\n+  return words.every((w) => item.title.includes(w));",
+    ),
+];
+
 /// The conversation of a made-up pull request. What waits comes from the board,
 /// and the one with a review also has a past.
 pub fn talk(pr: &Pr, now: Ts, l: &Labels) -> Option<Talk> {
@@ -208,7 +220,9 @@ pub fn talk(pr: &Pr, now: Ts, l: &Labels) -> Option<Talk> {
         verdict: None,
         path: Some("src/search/filter.ts".into()),
         line,
-        diff: None,
+        diff: line
+            .and_then(|n| DIFFS.iter().find(|d| d.0 == n))
+            .map(|d| d.1.into()),
         said,
         left_out: 0,
     };
