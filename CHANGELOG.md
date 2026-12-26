@@ -4,9 +4,9 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
-## [0.1.1] - 2026-12-26
+## [0.2.0] - 2026-12-26
 
-prlane 0.1.1 can limit the board to your organizations, shows whole conversations in the details, lets coding agents work on review comments from the local copy, and moves more smoothly. It also closes several low severity issues from a security review. The first start fetches the board once more, because the saved files have a new format. Close every window of 0.1.0 before you start it.
+prlane 0.2.0 can limit the board to your organizations, shows whole conversations in the details, lets coding agents work on review comments from the local copy, and moves more smoothly. It also closes several low severity issues from a security review. The first start fetches the board once more, because the saved files have a new format. Close every window of 0.1.0 before you start it.
 
 ### Security
 
@@ -60,6 +60,6 @@ First release.
 - Repositories can be excluded, and pull requests put on hold.
 - English and Japanese.
 
-[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.0...v0.1.1
+[Unreleased]: https://github.com/Hiro-Chiba/prlane/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Hiro-Chiba/prlane/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Hiro-Chiba/prlane/releases/tag/v0.1.0
