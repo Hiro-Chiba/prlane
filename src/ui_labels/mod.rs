@@ -19,6 +19,7 @@ pub struct Labels {
     pub month_merged: &'static str,
     pub open: &'static str,
     pub open_count: fn(usize) -> String,
+    pub draft_count: fn(usize) -> String,
     pub all_repos: &'static str,
     pub excluded_count: fn(usize) -> String,
     pub organizations_only: &'static str,

@@ -27,7 +27,7 @@ Extract it and run `./prlane`, or `.\prlane.exe` in PowerShell.
 
 ## The board
 
-The big number is what you merged this month, and the gray one beside it is how many pull requests are open in the first three lanes. Where there is no room, the open ones are counted in words. The corner shows when the data was last checked, and turns yellow or red when something is late or wrong. If the connection drops, the last board stays.
+The big number is what you merged this month, and the green one beside it is how many pull requests are open in the first three lanes. Drafts among them are named in small gray text. Where there is no room, the open ones are counted in words. The corner shows when the data was last checked, and turns yellow or red when something is late or wrong. If the connection drops, the last board stays.
 
 A card shows the repository, the number and title, and why it is where it is. Within a lane, the longest wait comes first, so whoever has waited longest for you is at the top. Drafts and parked cards sit at the bottom. The lane of merged pull requests starts with the newest.
 
@@ -72,7 +72,7 @@ A card shows the repository, the number and title, and why it is where it is. Wi
 
 **Mouse.** A click on the underlined number or the title opens the pull request, and a click elsewhere on a card chooses it. In the details, the address, each failed check, and each comment open their own place. While the board reads the mouse, select text with `Option` held down in iTerm2, `Fn` in Terminal on a Mac, and `Shift` in most others. `prlane config --mouse off` gives the mouse back to the terminal.
 
-**The big number.** It rolls like an old clock when a merge is added, and its color tells how many there are this month: green, blue from 30, purple from 100, gold from 300, and a flowing rainbow from 500. The rainbow rests while another window is in use. `prlane config --animation off` stops all movement. `prlane demo` shows every color in turn, and `prlane demo --merged 499` begins at a number of your choice.
+**The big number.** It rolls like an old clock when a merge is added, and its color tells how many there are this month: blue, purple from 30, pink from 100, gold from 300, and a flowing rainbow from 500. The rainbow rests while another window is in use. `prlane config --animation off` stops all movement. `prlane demo` shows every color in turn, and `prlane demo --merged 499` begins at a number of your choice.
 
 **Window size.** The board follows the window. From 79 columns the four lanes stand side by side. Narrower or tall windows show them two by two, and small ones show one lane with the names of all four above it. Change it with `h` `l` or a click. The name lights up when a card moves to a lane you cannot see. The smallest size is 24 by 9.
 

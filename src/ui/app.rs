@@ -9,7 +9,7 @@ use crate::talk::Talk;
 use crate::text::Ts;
 use crate::ui::motion::Motion;
 use crate::ui::number::Number;
-use crate::ui::theme::NUMBER_GRAY;
+use crate::ui::theme::NUMBER_GREEN;
 use crate::ui::theme::Theme;
 use crate::ui_labels::Labels;
 use crate::view::{self, Columns};
@@ -190,7 +190,7 @@ impl App {
             message: None,
             motion: Motion::default(),
             number: Number::default(),
-            open: Number::plain(NUMBER_GRAY),
+            open: Number::plain(NUMBER_GREEN),
             focused: true,
             slide: false,
             last_excluded: None,
@@ -319,6 +319,13 @@ impl App {
         let open = (0..4).filter(|&c| c != Column::Merged.index());
         let known = !self.board.viewer.is_empty() && !self.filling;
         known.then(|| open.map(|c| self.cols[c].len()).sum())
+    }
+
+    /// How many of them are drafts.
+    pub fn draft_count(&self) -> usize {
+        let open = (0..4).filter(|&c| c != Column::Merged.index());
+        let cards = open.flat_map(|c| &self.cols[c]);
+        cards.filter(|&&i| self.board.prs[i].draft).count()
     }
 
     pub fn row(&self, col: usize) -> usize {
