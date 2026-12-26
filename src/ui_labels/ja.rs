@@ -8,6 +8,7 @@ pub const LABELS: Labels = Labels {
     month_merged: "今月のマージ数",
     open: "オープン",
     open_count: |n| format!("オープン{n}件"),
+    draft_count: |n| format!("下書き{n}件"),
     all_repos: "全リポジトリ",
     excluded_count: |n| format!("{n}リポジトリを除外中"),
     organizations_only: "所属組織のみ",

@@ -22,13 +22,13 @@ const LIT_BACK: Swatch = ((51, 51, 51), 236);
 const LIT_TEXT: Swatch = ((238, 238, 238), 255);
 const CHOSEN_BACK: Swatch = ((85, 85, 85), 240);
 const CHOSEN_TEXT: Swatch = ((255, 255, 255), 231);
-/// The big number, which begins with the colors of the lanes.
+/// The open pull requests, green as on GitHub. The merged ones never are.
 pub const NUMBER_GREEN: Rgb = GREEN.0;
+/// The merged ones, beginning with the color of their lane.
 pub const NUMBER_BLUE: Rgb = BLUE.0;
 pub const NUMBER_PURPLE: Rgb = (200, 162, 255);
+pub const NUMBER_PINK: Rgb = (255, 160, 215);
 pub const NUMBER_GOLD: Rgb = (255, 200, 80);
-/// The one beside it, which stays in the background.
-pub const NUMBER_GRAY: Rgb = (140, 140, 140);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Depth {

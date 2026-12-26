@@ -17,6 +17,7 @@ pub const LABELS: Labels = Labels {
     month_merged: "Merged this month",
     open: "Open",
     open_count: |n| format!("{n} open"),
+    draft_count: |n| plural(n, "draft", "drafts"),
     all_repos: "all repositories",
     excluded_count: |n| plural(n, "repository excluded", "repositories excluded"),
     organizations_only: "your organizations only",

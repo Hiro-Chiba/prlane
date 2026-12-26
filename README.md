@@ -9,7 +9,7 @@
 
 **Your pull requests, each in its lane.**
 
-![prlane: reading review comments beside their code, cards that slide to their next lane, the 100th merge of the month, and a failed check](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
+![prlane: reading review comments beside their code, a failed check, cards that slide to their next lane, a follow-up, filters, a pull request on hold, and the colors of the month up to the rainbow](https://raw.githubusercontent.com/Hiro-Chiba/prlane/main/assets/demo.gif)
 
 A terminal kanban board for your own GitHub pull requests. It shows what waits for you, what waits for others, and what you can merge now.
 
@@ -57,6 +57,7 @@ prlane status --json   # Read the saved board from a script
 | `o` / click on a title | Open in the browser |
 | `a` | Only repositories of your organizations, or all |
 | `x` / `u` | Exclude the repository, or undo |
+| `p` / `d` | Put on hold, or mark follow-ups done |
 | `?` | All keys |
 | `q` | Quit |
 

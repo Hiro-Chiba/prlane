@@ -7,6 +7,7 @@ terminal back and draws every picture itself, 50 times a second.
 
 import argparse
 import fcntl
+import multiprocessing
 import os
 import pty
 import select
@@ -32,28 +33,46 @@ FADE = 6
 
 # `run` lets time pass, `hold` stops the picture for reading, and `skip` leaves
 # out time in which nothing moves. The demo changes 3, 6, and 9 seconds after
-# its start and begins again at 15.
-DEMO = [
+# its start and begins again at 15, so the longest rest is at the end.
+TOUR = [
     ("say", [], "Your pull requests, each in its lane"),
-    ("run", 0.4), ("type", "prlane demo"), ("run", 0.2), ("start",), ("run", 0.5), ("hold", 1.7),
+    ("run", 0.4), ("type", "prlane demo"), ("run", 0.2), ("start",), ("run", 0.5), ("hold", 1.5),
     ("say", ["enter"], "Read the comments beside their code"),
-    ("hold", 0.6), ("key", "\r"), ("run", 0.2), ("hold", 1.0),
+    ("hold", 0.5), ("key", "\r"), ("run", 0.15), ("hold", 1.0),
     ("say", ["n", "o"], "Go to the next one, or open it on GitHub"),
-    ("hold", 0.3), ("key", "n"), ("run", 0.2), ("hold", 1.4), ("key", "n"), ("run", 0.2), ("hold", 1.4),
-    ("key", "\x1b"), ("run", 0.3),
-    ("say", [], "Answered? The card moves on by itself"), ("hold", 0.6),
-    ("until", 2.7), ("run", 1.4), ("hold", 0.6),
-    ("say", [], "Approved, and ready to merge"), ("until", 5.7), ("run", 1.4), ("hold", 0.6),
-    ("say", [], "Merged, and counted"), ("until", 8.7), ("run", 1.6), ("hold", 1.2),
-    ("say", ["enter", "n", "o"], "CI failed? Straight to the check"),
-    ("hold", 0.5), ("key", "\r"), ("run", 0.2), ("hold", 0.7), ("key", "n"), ("run", 0.2), ("hold", 2.4),
+    ("hold", 0.3), ("key", "n"), ("run", 0.15), ("hold", 1.2), ("key", "n"), ("run", 0.15), ("hold", 1.0),
+    ("say", ["l", "n"], "The next card. CI failed? Straight to the check"),
+    ("hold", 0.3), ("key", "l"), ("run", 0.15), ("hold", 0.7), ("key", "n"), ("run", 0.15), ("hold", 1.2),
+    ("key", "\x1b"), ("run", 0.15),
+    ("say", [], "Answered? The card moves on by itself"),
+    ("hold", 0.7), ("until", 2.8), ("run", 1.4), ("hold", 0.4),
+    ("say", [], "Approved, and ready to merge"), ("until", 5.8), ("run", 1.4), ("hold", 0.4),
+    ("say", [], "Merged, and counted"), ("until", 8.8), ("run", 1.4), ("hold", 0.7),
+    ("say", ["d"], "Follow-ups of a review are not forgotten"),
+    ("key", "4"), ("run", 0.1), ("hold", 0.4), ("key", "\r"), ("run", 0.15), ("hold", 1.2),
+    ("key", "d"), ("run", 0.15), ("hold", 1.0), ("key", "\x1b"), ("run", 0.1), ("key", "1"), ("run", 0.1),
+    ("say", ["a"], "Only your organizations, or everything"),
+    ("hold", 0.5), ("key", "a"), ("run", 0.5), ("hold", 1.2), ("key", "a"), ("run", 0.5),
+    ("say", ["x", "u"], "Leave out a repository, or bring it back"),
+    ("hold", 0.4), ("key", "x"), ("run", 0.5), ("hold", 0.9), ("key", "u"), ("run", 0.5),
+    ("say", ["p"], "Put one on hold, with a note"),
+    ("hold", 0.4), ("key", "p"), ("run", 0.1), ("type", "after v2"), ("run", 0.1), ("hold", 0.4),
+    ("key", "\r"), ("run", 0.4), ("hold", 1.0),
 ]
+COLORS = [("start",), ("until", 8.8), ("say", [], "Every merge counts, all the way to the rainbow"),
+          ("hold", 0.4), ("run", 1.2), ("hold", 0.5)]
+RAINBOW = COLORS[:-1] + [("run", 2.4)]
 NARROW = [
     ("start",), ("skip", 0.6), ("hold", 1.4), ("key", "l"), ("run", 0.2), ("hold", 0.6),
-    ("until", 2.7), ("run", 1.2), ("hold", 0.5), ("key", "l"), ("run", 0.2), ("hold", 0.5),
-    ("until", 5.7), ("run", 1.2), ("hold", 0.5), ("key", "l"), ("run", 0.2), ("hold", 0.4),
-    ("until", 8.7), ("run", 3.1),
+    ("until", 2.8), ("run", 1.2), ("hold", 0.5), ("key", "l"), ("run", 0.2), ("hold", 0.5),
+    ("until", 5.8), ("run", 1.2), ("hold", 0.5), ("key", "l"), ("run", 0.2), ("hold", 0.4),
+    ("until", 8.8), ("run", 3.6),
 ]
+# Merges to begin with, and the steps from there. Each is a start of its own.
+IMAGES = {
+    "demo": (100, 24, True, [(29, TOUR), (99, COLORS), (299, COLORS), (499, RAINBOW)]),
+    "narrow": (46, 24, False, [(499, NARROW)]),
+}
 
 
 class Recorder:
@@ -64,6 +83,7 @@ class Recorder:
         self.small = ImageFont.truetype(font, 26)
         self.baseline = (CELL_H + self.font.getbbox("M")[3] - self.font.getbbox("M")[1]) // 2 + 1
         self.glyphs = {}
+        self.strip = None
         w = cols * CELL_W + 2 * PAD
         h = rows * CELL_H + BAR + PAD
         self.window = (MARGIN, MARGIN, MARGIN + w, MARGIN + h)
@@ -176,7 +196,7 @@ class Recorder:
 
         wait(0.5)
         at, started = now(), None
-        if steps[0][0] == "start":
+        if ("type", "prlane demo") not in steps:
             os.write(fd, b"prlane demo")
             wait(now() + 0.2)
         marks.append((at := now(), "begin", 0))
@@ -211,14 +231,14 @@ class Recorder:
         """Pictures, and for how many frames each stays."""
         screen = pyte.Screen(self.cols, self.rows)
         stream = pyte.ByteStream(screen)
-        out, rest, strip, i = [], b"", None, 0
+        out, rest, i = [], b"", 0
         picture = self.draw(screen)
 
         def show(count):
             im = picture
-            if strip is not None:
+            if self.strip is not None:
                 im = picture.copy()
-                im.paste(strip, (0, self.size[1] - FOOT))
+                im.paste(self.strip, (0, self.size[1] - FOOT))
             if out and out[-1][0].tobytes() == im.tobytes():
                 out[-1][1] += count
             else:
@@ -241,11 +261,12 @@ class Recorder:
         read(clock)
         for (at, name, what), (until, *_) in zip(marks, marks[1:]):
             if name == "say" and self.captions:
-                old, new = strip, self.caption(*what)
-                for k in range(1, FADE if old else 0):
-                    strip = Image.blend(old, new, k / FADE)
+                old, new = self.strip, self.caption(*what)
+                fade = FADE if old and old.tobytes() != new.tobytes() else 0
+                for k in range(1, fade):
+                    self.strip = Image.blend(old, new, k / FADE)
                     show(1)
-                strip = new
+                self.strip = new
             elif name == "hold":
                 show(round(what[0] * FPS))
             elif name == "cut":
@@ -284,13 +305,13 @@ def main():
     binary = os.path.abspath(args.binary)
     # Side by side, since most of the time is spent waiting.
     children = []
-    for name, cols, rows, merged, steps, captions in [
-        ("demo", 100, 24, 99, DEMO, True), ("narrow", 46, 24, 499, NARROW, False),
-    ]:
+    for name, (cols, rows, captions, parts) in IMAGES.items():
         pid = os.fork()
         if pid == 0:
             r = Recorder(cols, rows, args.font, args.bold, captions)
-            frames = r.frames(*r.play(binary, merged, steps))
+            with multiprocessing.get_context("fork").Pool(len(parts)) as pool:
+                takes = pool.starmap(r.play, [(binary, merged, steps) for merged, steps in parts])
+            frames = [f for take in takes for f in r.frames(*take)]
             path = os.path.join(args.out, name + ".gif")
             with tempfile.TemporaryDirectory() as work:
                 save(frames, path, os.path.join(work, "f"))

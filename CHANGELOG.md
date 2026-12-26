@@ -4,8 +4,13 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+
+- `prlane demo` has a personal repository, so that `a` shows what it does there too.
+
 ### Changed
 
+- The number of open pull requests is green, as on GitHub, and says how many of them are drafts. The merges of this month begin in blue, and turn purple at 30 and pink at 100, so that the two numbers never have the same color.
 - The big number rolls at an even, quicker beat, 0.36 seconds for each digit instead of 1.4. It has only six steps, and spread over a longer time they were seen one by one.
 
 ## [0.1.3] - 2026-12-26

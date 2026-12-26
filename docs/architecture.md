@@ -101,7 +101,7 @@ A slide shows that something changed. Details arrive ten at a time, so while the
 
 `ui/number.rs` holds the count of the month. A digit that changes rolls in steps of half a row, which is the least a terminal can show, so there are only six. Spread over 1.4 seconds on a curve, as they were until 0.1.3, some took 0.2 seconds and looked like dropped frames. Now all digits move at one beat of 0.06 seconds. One digit takes 0.36 seconds, and each one to the left starts two beats later. Room for one more digit is made before it comes, and closed after the old one has gone, as at the turn of a month. News during a roll waits for its end. The first number after the start does not roll.
 
-The steps of the colors are in one table, `LEVELS`. A digit on its way keeps the color of the number it belongs to, and one that stays changes little by little. Where there are only 256 colors the closest one is used, and with `NO_COLOR` the number is plain.
+The steps of the colors are in one table, `LEVELS`. Green is not among them, because it stands for the open pull requests beside the number, as on GitHub. A digit on its way keeps the color of the number it belongs to, and one that stays changes little by little. Where there are only 256 colors the closest one is used, and with `NO_COLOR` the number is plain.
 
 A rainbow never stands still, which breaks the rule that a resting board draws nothing. So it takes at most 30 frames a second, writes only the cells of the number, and rests while the terminal reports that another window is in use (mode 1004). What that costs is in the [measurements](testing.md).
 

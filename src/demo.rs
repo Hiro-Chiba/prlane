@@ -16,13 +16,24 @@ fn who(name: &str, at: Ts) -> Who {
     }
 }
 
+/// One repository is personal, so that limiting the board has an effect.
+const ORGANIZATION: &str = "example";
+const PERSONAL: (&str, &str) = ("you", "cli-tool");
+/// Merges of this month in personal repositories.
+const PERSONAL_MERGES: u32 = 4;
+
 fn pr(repo: &str, number: u32, title: &str, branch: &str, now: Ts) -> Pr {
+    let owner = if repo == PERSONAL.1 {
+        PERSONAL.0
+    } else {
+        ORGANIZATION
+    };
     Pr {
         id: format!("demo-{repo}-{number}"),
-        repo: format!("example/{repo}"),
+        repo: format!("{owner}/{repo}"),
         number,
         title: title.into(),
-        url: format!("https://github.com/example/{repo}/pull/{number}"),
+        url: format!("https://github.com/{owner}/{repo}/pull/{number}"),
         branch: branch.into(),
         base: "main".into(),
         head: "0000000".into(),
@@ -135,7 +146,7 @@ fn prs(now: Ts, t: &Sample) -> Vec<Pr> {
     edit(&mut p, |d| {
         d.followups = vec![Followup {
             author: "ken".into(),
-            url: "https://github.com/example/cli-tool/pull/12#pullrequestreview-1".into(),
+            url: "https://github.com/you/cli-tool/pull/12#pullrequestreview-1".into(),
             excerpt: t.later.into(),
         }]
     });
@@ -278,6 +289,13 @@ pub const SCENES: usize = 4;
 pub fn month(n: usize, merged: Option<u32>) -> u32 {
     let before = merged.unwrap_or([29, 99, 299, 499, 735][n / SCENES % 5]);
     before + u32::from(n % SCENES == 3)
+}
+
+/// Puts the count of the month on the board, and what limiting it needs.
+pub fn count(board: &mut Board, merged: u32) {
+    board.month_merged = merged;
+    board.organizations = Some(vec![ORGANIZATION.into()]);
+    board.month_merged_organizations = Some(merged.saturating_sub(PERSONAL_MERGES));
 }
 
 /// The board after `n` updates: a review is answered, one gets approved, one

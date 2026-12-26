@@ -396,10 +396,18 @@ fn header(p: &mut Pen, app: &mut App, area: Rect, plan: &Plan, now: Ts, ms: u64)
         let right = right.into_iter().max().unwrap_or(0) as u16;
         let today = if count.is_some() && beside + right <= r {
             p.put(x, area.y, l.open, area.width, muted);
-            if p.ascii {
+            // At the foot of the number.
+            let y = if p.ascii {
                 small_number(p, x, area.y + 1, &app.open.small(ms), t);
+                area.y + 1
             } else {
                 big_number(p, x, area.y + 1, &app.open.big(ms), t);
+                area.y + 3
+            };
+            let drafts = app.draft_count();
+            let text = (l.draft_count)(drafts);
+            if drafts > 0 && x + digits + width(&text) as u16 + 3 + right <= r {
+                p.put(x + digits, y, &text, area.width, muted);
             }
             today
         } else {
@@ -1839,6 +1847,17 @@ mod tests {
         a.cfg.exclude = vec!["example/web-app".into()];
         a.arrange(now);
         assert!(a.open_count() < Some(7));
+        // Drafts are among them, and named only when there are any.
+        let s = shot(&mut a, 120, 30, now, 0);
+        assert!(
+            a.draft_count() == 1 && s[3].contains("下書き1件"),
+            "{}",
+            s[3]
+        );
+        a.cfg.exclude.push("example/docs".into());
+        a.arrange(now);
+        let s = shot(&mut a, 120, 30, now, 0);
+        assert!(!s[..5].join("").contains("下書き"));
     }
 
     /// Nothing is left out without a word, at any size.

@@ -2,13 +2,13 @@
 //! clock: the new one comes down from above and pushes the old one out below.
 //! The color tells how many there are. Pure arithmetic, like `motion`.
 
-use crate::ui::theme::{NUMBER_BLUE, NUMBER_GOLD, NUMBER_GREEN, NUMBER_PURPLE};
+use crate::ui::theme::{NUMBER_BLUE, NUMBER_GOLD, NUMBER_PINK, NUMBER_PURPLE};
 
 /// Where each color starts. Change the steps here, and nowhere else.
 const LEVELS: [(u32, Paint); 5] = [
-    (0, Paint::Plain(NUMBER_GREEN)),
-    (30, Paint::Plain(NUMBER_BLUE)),
-    (100, Paint::Plain(NUMBER_PURPLE)),
+    (0, Paint::Plain(NUMBER_BLUE)),
+    (30, Paint::Plain(NUMBER_PURPLE)),
+    (100, Paint::Plain(NUMBER_PINK)),
     (300, Paint::Plain(NUMBER_GOLD)),
     (500, Paint::Rainbow),
 ];
