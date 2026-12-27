@@ -171,6 +171,10 @@ pub const LABELS: Labels = Labels {
         ("u", "anular a última ocultação"),
         ("e", "escolher repositórios a ocultar"),
         ("c", "mudar o espaçamento: automático, compacto, amplo"),
+        (
+            "b",
+            "conflitos entre os seus branches, vistos pelo git local",
+        ),
         ("r", "atualizar agora"),
         ("q", "sair"),
     ],
@@ -324,4 +328,42 @@ Códigos de saída:
     doctor_ok: "O intervalo de atualização atual cabe no limite de taxa",
     doctor_tight: "Resta pouco do limite de taxa, por isso as atualizações abrandam até à reposição",
     doctor_data: |dir| format!("Dados: {dir}"),
+
+    conflicts_title: "Conflitos entre branches",
+    conflicts_checking: "A testar os merges...",
+    conflicts_checked: |n, base| format!("{} com {base}", plural(n, "branch", "branches")),
+    conflicts_fetched: |age| format!("fetch {age}"),
+    conflicts_none: "Sem conflitos",
+    conflicts_left_out: "Não comparados:",
+    left_merged: "já com merge",
+    left_gone: "eliminados no GitHub",
+    left_old: "sem alterações há 30 dias",
+    left_too_many: "fora dos 50 mais recentes",
+    left_not_fetched: "não estão nesta máquina, execute git fetch",
+    left_cannot_compare: "o git não consegue comparar",
+    conflicts_no_git: "git não encontrado",
+    conflicts_old_git: |v| format!("É necessário git 2.39 ou mais recente. Este é {v}"),
+    conflicts_no_repository: "Esta pasta não está num repositório git. Abra o prlane dentro de um",
+    conflicts_no_base: "Branch principal não encontrado. Indique-o com prlane conflicts --base",
+    conflicts_no_remote: |host| format!("Nenhum remoto deste repositório está em {host}"),
+    conflicts_no_access: |repo| format!("O GitHub não mostra o repositório {repo} a esta conta"),
+    conflicts_unknown: |name| format!("Branch ou commit desconhecido aqui: {name}"),
+    conflicts_failed: |why| format!("O git falhou: {why}"),
+    conflicts_footer: &[
+        ("jk", "deslocar"),
+        ("r", "verificar de novo"),
+        ("esc", "fechar"),
+    ],
+    cli_conflicts: "Encontrar branches que vão ter conflitos, sem alterar nada",
+    cli_conflicts_after: "\
+Exemplos:
+  prlane conflicts                 Todos os seus branches locais entre si
+  prlane conflicts HEAD            Só o que envolve o branch atual
+  prlane conflicts --others --json Também os PRs abertos de outras pessoas
+Testa os merges com o git e não altera os seus ficheiros nem os branches. O que
+ainda não tem commit não é visto. Código de saída 0: sem conflitos, 6: há
+conflitos, 5: nome desconhecido, 1: não foi possível verificar.",
+    cli_conflicts_branch: "Só o que envolve este branch. HEAD é o atual",
+    cli_conflicts_base: "O branch de destino, se não for o predefinido de origin",
+    cli_conflicts_others: "Comparar também com PRs abertos de outras pessoas. Pergunta ao GitHub, 1 ponto por cada 100",
 };

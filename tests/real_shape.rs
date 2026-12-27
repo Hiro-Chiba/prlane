@@ -25,6 +25,9 @@ fn answers_with_the_real_shape() {
         digest::detail(d, "me", &Rules::default());
     }
     let checks = client::read_reply::<NodesData<RawChecks>>(200, &ok, open("checks")).unwrap();
+    let others = client::read_reply::<OthersData>(200, &ok, open("others")).unwrap();
+    let pulls = others.data.repository.unwrap().pull_requests;
+    assert!(!pulls.nodes.is_empty());
     assert!(
         checks
             .data

@@ -27,6 +27,7 @@ const variables = {
   watch: { ids: Array(100).fill("x") },
   detail: { ids: Array(10).fill("x"), threads: 30 },
   checks: { ids: Array(20).fill("x") },
+  others: { owner: "o", name: "r", after: null },
 };
 
 // One request per connection, times the items of the connections around it,

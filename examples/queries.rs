@@ -12,6 +12,7 @@ fn main() {
             "watch": query::PROBE,
             "detail": query::DETAIL,
             "checks": query::CHECKS,
+            "others": query::OTHERS,
         })
     );
 }

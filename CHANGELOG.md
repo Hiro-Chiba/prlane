@@ -4,6 +4,10 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ## [Unreleased]
 
+### Added
+
+- `prlane conflicts`, and `b` on the board, find branches of yours that will conflict with each other or with their base, before you push them. The local git tries the merges. Your files, index, and branches stay as they are, and GitHub is not asked. `--json` is for coding agents, `HEAD` limits it to the current branch, and `--others` adds the open pull requests of other people for 1 point per 100. It needs git 2.39 or newer.
+
 ## [0.1.5] - 2026-12-27
 
 prlane 0.1.5 speaks four more languages. Settings and saved files stay as they are. If your terminal is set to one of these languages, the board changes to it after the upgrade, and `prlane config --lang en` brings English back. No native speaker has read the new words yet, so corrections are welcome.
