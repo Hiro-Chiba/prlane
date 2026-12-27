@@ -95,6 +95,7 @@ pub const LABELS: Labels = Labels {
     on_hold: "em pausa",
     on_hold_for: |why| format!("em pausa: {why}"),
     followups: |n| plural(n, "pendência", "pendências"),
+    followups_in_pr: |n| format!("{}, em PR", plural(n, "pendência", "pendências")),
 
     short: Short {
         ci_failed: "falha CI",
@@ -117,6 +118,7 @@ pub const LABELS: Labels = Labels {
         no_review_needed: "CI OK",
         no_review_no_ci: "sem CI",
         followups: |n| format!("{n} pend."),
+        has_pr: "em PR",
     },
 
     sample: Sample {
@@ -166,6 +168,7 @@ pub const LABELS: Labels = Labels {
         ),
         ("p", "pôr em pausa, ou retomar"),
         ("d", "concluir pendências, ou anular"),
+        ("f", "todas as pendências"),
         ("a", "só repositórios das suas organizações, ou todos"),
         ("x", "ocultar este repositório"),
         ("u", "anular a última ocultação"),
@@ -209,6 +212,18 @@ pub const LABELS: Labels = Labels {
     detail_done: ("d", "concluir pendências"),
     detail_undo: ("d", "reabrir pendências"),
 
+    followups_empty: "Sem pendências",
+    followups_footer: &[
+        ("jk", "mover"),
+        ("d", "concluir ou anular"),
+        ("o", "abrir"),
+        ("enter", "detalhes"),
+        ("esc", "fechar"),
+    ],
+    followup_open: "por fazer",
+    followup_in: |pr| format!("em {pr}"),
+    followup_maybe: |prs| format!("talvez em {prs}"),
+
     repos_title: "Repositórios a ocultar",
     repos_empty: "Ainda não há repositórios",
     repos_footer: &[
@@ -227,6 +242,8 @@ pub const LABELS: Labels = Labels {
     followup_done: |pr| format!("Pendências de {pr} marcadas como concluídas"),
     followup_undone: |pr| format!("Pendências de {pr} reabertas"),
     no_followups: "Este pull request não tem pendências",
+    one_followup_done: |pr| format!("Uma pendência de {pr} marcada como concluída"),
+    one_followup_undone: |pr| format!("Uma pendência de {pr} reaberta"),
     done: "concluído",
     cannot_open: |url| format!("Não é possível abrir o navegador: {url}"),
     cannot_save: |why| format!("Não é possível guardar: {why}"),
@@ -276,6 +293,19 @@ Códigos de saída:
     cli_status_branch: "Encontrar o pull request pelo branch",
     cli_status_max_age: "Sair com 3 se os dados tiverem mais do que este número de segundos",
     cli_status_refresh: "Obter primeiro os dados do GitHub",
+    cli_followups: "Listar o que os revisores deixaram para outro pull request, sem contactar o GitHub",
+    cli_followups_after: "\
+Exemplos:
+  prlane followups                      O que falta, do mais antigo ao mais recente
+  prlane followups --json web-app#142   As de um pull request, com os comentários completos
+  prlane followups done 3f0c2a91be      Marcar uma como concluída
+Um pull request cuja descrição tem o link do comentário trata dessa pendência,
+que fica concluída com o merge. Os códigos de saída são os de status.",
+    cli_followups_target: "Um ID, ou um pull request como em status",
+    cli_followups_all: "Incluir as concluídas",
+    cli_followups_done: "Marcar como concluída",
+    cli_followups_reopen: "Reabrir",
+    cli_followups_id: "O ID de uma pendência",
     cli_config: "Mostrar ou alterar a configuração",
     cli_config_exclude: "Retirar um repositório do quadro",
     cli_config_include: "Voltar a mostrar um repositório oculto",

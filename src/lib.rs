@@ -13,6 +13,8 @@ pub mod digest;
 pub mod doctor;
 pub mod engine;
 pub mod files;
+pub mod followups;
+pub mod later;
 pub mod model;
 pub mod pace;
 pub mod query;

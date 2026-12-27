@@ -4,11 +4,13 @@
 use crate::classify::Column;
 use crate::config::Density;
 use crate::digest::{SEP, people, without_prefix};
+use crate::followups;
+use crate::later::{self, Standing};
 use crate::model::{Detail, Note, Pr};
 use crate::status::card_line;
 use crate::talk::{self, Item, State};
 use crate::text::{self, Ts, fit, short_span, width, wrap};
-use crate::ui::app::{App, Hit, LIT_SECS, Mode};
+use crate::ui::app::{Anchor, App, Hit, LIT_SECS, Mode};
 use crate::ui::can_open;
 use crate::ui::motion::Spot;
 use crate::ui::number::{Cell, Rgb};
@@ -56,6 +58,8 @@ struct Lines {
     dot: &'static str,
     on: &'static str,
     off: &'static str,
+    /// Begun, but not done.
+    half: &'static str,
 }
 
 const FINE: Lines = Lines {
@@ -70,6 +74,7 @@ const FINE: Lines = Lines {
     dot: "●",
     on: "✓",
     off: " ",
+    half: "~",
 };
 const ASCII: Lines = Lines {
     h: "-",
@@ -83,6 +88,7 @@ const ASCII: Lines = Lines {
     dot: "*",
     on: "x",
     off: " ",
+    half: "~",
 };
 
 struct Pen<'a> {
@@ -824,13 +830,13 @@ fn footer(p: &mut Pen, app: &App, area: Rect, now: Ts) {
                 with_more.push(l.detail_next);
             }
             let pr = app.find(id);
-            let count = |p: &Pr| p.detail.as_ref().map_or(0, |d| d.followups.len());
-            if let Some(pr) = pr.filter(|p| count(p) > 0) {
+            if let Some(pr) = pr.filter(|p| !later::all(p).is_empty()) {
                 let open = view::open_followups(pr, &app.local) > 0;
                 with_more.push(if open { l.detail_done } else { l.detail_undo });
             }
             &with_more
         }
+        Mode::Followups { .. } => l.followups_footer,
         Mode::Repos { .. } => l.repos_footer,
         Mode::Help => &[],
         Mode::Board => l.footer,
@@ -881,6 +887,24 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
             }
             (l.help_title.to_owned(), Tone::Green)
         }
+        Mode::Followups { at, .. } => {
+            let w = usize::from(inner).min(READING_WIDTH);
+            let (all, starts) = all_followups(app, w, p.ascii, now);
+            (lines, links) = all.into_iter().unzip();
+            if let Some(&from) = starts.get(*at) {
+                for (_, style) in lines[from].iter_mut().skip(1) {
+                    *style = style.patch(t.chosen());
+                }
+                // To its end, but never past its beginning.
+                let to = starts.get(at + 1).map_or(lines.len(), |next| next - 1);
+                let rows = usize::from(r.height.saturating_sub(2));
+                top = to.saturating_sub(rows).min(from);
+            }
+            if lines.is_empty() {
+                lines.push(vec![(l.followups_empty.to_owned(), muted)]);
+            }
+            (l.detail_followups.to_owned(), Tone::Green)
+        }
         Mode::Repos { list, at } => {
             let g = if p.ascii { &ASCII } else { &FINE };
             for (i, repo) in list.iter().enumerate() {
@@ -904,16 +928,25 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
             let w = usize::from(inner).min(READING_WIDTH);
             let (all, at) = detail(app, pr, w, now);
             (lines, links) = all.into_iter().unzip();
-            chosen = gone_to.filter(|i| *i < at.len());
+            // The one gone to may be further down since the last frame.
+            let same = |a: &Anchor| {
+                let was = gone_to.and_then(|i| app.anchors.get(i));
+                was.is_some_and(|w| (&w.url, &w.followup) == (&links[a.line], &a.followup))
+            };
+            chosen = gone_to.map(|i| i.min(at.len().saturating_sub(1)));
+            chosen = chosen.filter(|_| !at.is_empty());
+            if let Some(i) = chosen.filter(|i| !same(&at[*i])) {
+                chosen = at.iter().position(same).or(Some(i));
+            }
             if let Some(i) = chosen {
-                for (_, style) in &mut lines[at[i]] {
+                for (_, style) in &mut lines[at[i].line] {
                     *style = style.patch(t.chosen());
                 }
             }
-            anchors = at
-                .into_iter()
-                .map(|line| (line, links[line].clone()))
-                .collect();
+            anchors = at;
+            for a in &mut anchors {
+                a.url.clone_from(&links[a.line]);
+            }
             of.clone_from(id);
             let page = usize::from(r.height.saturating_sub(2));
             top = (*scroll).min(lines.len().saturating_sub(page));
@@ -963,11 +996,7 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
             let at = match (chosen, below) {
                 (Some(i), _) => i + 1,
                 (_, 0) => all,
-                _ => anchors
-                    .iter()
-                    .take_while(|(line, _)| *line <= top)
-                    .count()
-                    .max(1),
+                _ => anchors.iter().take_while(|a| a.line <= top).count().max(1),
             };
             let s = format!(" {at}/{all} ");
             if all > 1 && width(&s) + 4 <= r.width.into() {
@@ -976,8 +1005,9 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
         }
     }
     // Keys pressed at the end must not have to be taken back.
-    if let Mode::Detail { top: at, .. } = &mut app.mode {
-        *at = top;
+    if let Mode::Detail { top: to, at, .. } = &mut app.mode {
+        *to = top;
+        *at = chosen;
     }
     app.anchors = anchors;
     app.page = rows;
@@ -1008,8 +1038,74 @@ fn code(diff: &str) -> Vec<String> {
         .collect()
 }
 
+/// How long ago, in as many words as fit.
+fn ago(app: &App, at: Ts, w: usize, now: Ts) -> String {
+    let l = app.labels;
+    match now - at {
+        age if age < text::MINUTE => l.now.to_owned(),
+        age if w < TWO_ACROSS.into() => text::span(age, l),
+        age => (l.ago)(&text::span(age, l)),
+    }
+}
+
+/// The follow-ups of all pull requests, and the line where each begins.
+fn all_followups(app: &App, w: usize, ascii: bool, now: Ts) -> (Vec<Linked>, Vec<usize>) {
+    let (l, t) = (app.labels, app.theme);
+    let g = if ascii { &ASCII } else { &FINE };
+    let muted = t.fg(Tone::Muted);
+    let mut out: Vec<Linked> = Vec::new();
+    let mut starts = Vec::new();
+    for e in app.followups() {
+        if !out.is_empty() {
+            out.push((vec![], None));
+        }
+        starts.push(out.len());
+        let url = Some(e.what.url.clone());
+        let (mark, style) = match e.standing {
+            Standing::Open => (g.off, Style::new()),
+            Standing::HasPr => (g.half, Style::new()),
+            Standing::Done => (g.on, muted),
+        };
+        let name = e.pr.label();
+        let state = followups::state(&e, l);
+        let age = ago(app, e.what.at, w, now);
+        let mark = format!("[{mark}] ");
+        let room = w.saturating_sub(width(&mark));
+        // The name matters most, then where it stands.
+        let head = [
+            format!("{name}{SEP}{state}{SEP}{age}"),
+            format!("{name}{SEP}{state}"),
+            name,
+        ];
+        let head = head.iter().find(|s| width(s) <= room).unwrap_or(&head[2]);
+        let bold = style.add_modifier(Modifier::BOLD);
+        out.push((
+            vec![(mark, t.fg(Tone::Green)), (fit(head, room, ascii), bold)],
+            url.clone(),
+        ));
+        let pad = "    ";
+        let mut say = |s: &str, style: Style| {
+            for part in wrap(s, w.saturating_sub(pad.len())) {
+                out.push((vec![(format!("{pad}{part}"), style)], url.clone()));
+            }
+        };
+        if let (Some(path), true) = (&e.what.path, w >= TWO_ACROSS.into()) {
+            let line = e.what.line.map(|n| format!(":{n}")).unwrap_or_default();
+            say(&format!("{path}{line}"), muted);
+        }
+        if let Some(about) = &e.what.about {
+            say(about, muted);
+        }
+        say(&format!("{}: {}", e.what.author, e.what.excerpt), style);
+        if let Some(maybe) = followups::maybe_line(&e, l) {
+            say(&maybe, muted);
+        }
+    }
+    (out, starts)
+}
+
 /// The lines, and where each failed check and comment begins.
-fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
+fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<Anchor>) {
     let (l, t) = (app.labels, app.theme);
     let plain = Style::new();
     let muted = t.fg(Tone::Muted);
@@ -1038,10 +1134,10 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
         .max()
         .unwrap_or(0)
         .min(w / 2);
-    let ago = |at: Ts| match now - at {
-        age if age < text::MINUTE => l.now.to_owned(),
-        age if w < TWO_ACROSS.into() => text::span(age, l),
-        age => (l.ago)(&text::span(age, l)),
+    let ago = |at: Ts| ago(app, at, w, now);
+    let here = |line: usize| Anchor {
+        line,
+        ..Anchor::default()
     };
     let field = |out: &mut Vec<Linked>, name: &str, value: String, style: Style| {
         for (n, s) in wrap(&value, w.saturating_sub(indent))
@@ -1090,7 +1186,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
         for line in &mut out[first..] {
             line.1 = Some(url.clone());
         }
-        anchors.push(first);
+        anchors.push(here(first));
         name = "";
     }
     let arrow = if t.ascii { "->" } else { "→" };
@@ -1166,7 +1262,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
         if n > 0 {
             out.push((vec![], None));
         }
-        anchors.push(out.len());
+        anchors.push(here(out.len()));
         item(&mut out, i);
     }
     // Without the conversation, what the board knows.
@@ -1179,7 +1275,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
         if i > 0 {
             out.push((vec![], None));
         }
-        anchors.push(out.len());
+        anchors.push(here(out.len()));
         let mut head = n.author.clone();
         if n.bot {
             head = format!("{head} ({})", l.bot);
@@ -1202,13 +1298,26 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
             title = format!("{title}{SEP}{}", l.done);
         }
         section(&mut out, &title);
-        for (i, f) in d.followups.iter().enumerate() {
+        for (i, e) in later::of(pr, &app.local).iter().enumerate() {
             if i > 0 {
                 out.push((vec![], None));
             }
-            out.push((vec![(f.author.clone(), link)], Some(f.url.clone())));
-            for s in wrap(&f.excerpt, w.saturating_sub(2)) {
-                out.push((vec![(format!("  {s}"), plain)], Some(f.url.clone())));
+            let f = e.what;
+            anchors.push(Anchor {
+                followup: Some(f.id.clone()),
+                ..here(out.len())
+            });
+            let head = format!("{}{SEP}{}", f.author, followups::state(e, l));
+            for s in wrap(&head, w) {
+                out.push((vec![(s, link)], Some(f.url.clone())));
+            }
+            let about = f.about.iter().map(|s| (s.clone(), muted));
+            let maybe = followups::maybe_line(e, l).map(|s| (s, muted));
+            let said = std::iter::once((f.excerpt.clone(), plain));
+            for (s, style) in about.chain(said).chain(maybe) {
+                for s in wrap(&s, w.saturating_sub(2)) {
+                    out.push((vec![(format!("  {s}"), style)], Some(f.url.clone())));
+                }
             }
         }
     }
@@ -1219,7 +1328,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
         if n > 0 {
             out.push((vec![], None));
         }
-        anchors.push(out.len());
+        anchors.push(here(out.len()));
         item(&mut out, i);
     }
     out.push((vec![], None));
@@ -1311,7 +1420,7 @@ mod tests {
                     let mut a = app(now);
                     a.labels = ui_labels::choose(Some(lang));
                     a.theme.ascii = ascii;
-                    for key in [' ', '?', 'x', 'e', 'x'] {
+                    for key in [' ', '?', 'x', 'e', 'x', '\u{1b}', 'f', 'd'] {
                         a.key(KeyEvent::from(KeyCode::Char(key)), now);
                         let s = shot(&mut a, w, h, now, 0);
                         assert!(
@@ -1517,7 +1626,7 @@ mod tests {
                 assert!(width(&name) <= room.min(9), "{lang} {name}");
             }
             // Beside the time or the day of a merge.
-            for name in [s.merged.to_owned(), (s.followups)(9)] {
+            for name in [s.merged.to_owned(), (s.followups)(9), s.has_pr.to_owned()] {
                 assert!(width(&name) + 1 + 5 <= 14, "{lang} {name}");
             }
         }
@@ -2401,6 +2510,232 @@ mod tests {
         open(&mut a, 142);
         let s = shot(&mut a, 80, 26, now, 0).join("\n");
         assert!(!s.contains("後続対応を"), "{s}");
+    }
+
+    /// The merged one of the demo with `n` follow-ups instead of one.
+    fn with_followups(now: Ts, n: usize) -> App {
+        let mut a = app(now);
+        let prs = &mut Arc::make_mut(&mut a.board).prs;
+        let pr = prs.iter_mut().find(|p| p.number == 12).unwrap();
+        pr.detail.as_mut().unwrap().followups = (0..n)
+            .map(|i| crate::model::Followup {
+                excerpt: format!("later {i}"),
+                about: Some(format!("about {i}")),
+                path: Some("src/a.rs".into()),
+                line: Some(7),
+                at: now - 1_000 + i as Ts,
+                ..later::tests::followup(&format!("{i}"))
+            })
+            .collect();
+        a.arrange(now);
+        a
+    }
+
+    /// Notes are taken at once. Returns what else was asked for.
+    fn press(a: &mut App, key: KeyCode, now: Ts) -> Option<Action> {
+        let action = a.key(KeyEvent::from(key), now);
+        match action {
+            Some(Action::EditLocal(edit)) => {
+                edit.apply(&mut a.local);
+                a.arrange(now);
+                None
+            }
+            other => other,
+        }
+    }
+
+    #[test]
+    fn the_list_of_followups_follows_the_choice() {
+        let now = text::now();
+        for n in [0, 1, 2, 30] {
+            let mut a = with_followups(now, n);
+            press(&mut a, KeyCode::Char('f'), now);
+            for (w, h) in [(24, 9), (44, 14), (90, 30)] {
+                for (key, at) in [
+                    ('g', 0),
+                    ('k', 0),
+                    ('j', 1),
+                    ('j', 2),
+                    ('G', n),
+                    ('j', n),
+                    ('k', n.saturating_sub(2)),
+                ] {
+                    press(&mut a, KeyCode::Char(key), now);
+                    let at = at.min(n.saturating_sub(1));
+                    assert!(
+                        matches!(a.mode, Mode::Followups { at: i, .. } if i == at),
+                        "{n} {key}"
+                    );
+                    let s = shot(&mut a, w, h, now, 0).join("\n");
+                    let want = if n == 0 {
+                        a.labels.followups_empty.to_owned()
+                    } else {
+                        format!("aki: later {at} ")
+                    };
+                    assert!(s.contains(&want), "{n} {w}x{h} {key}\n{s}");
+                }
+            }
+            // Nothing to act on, and nothing breaks.
+            let url = a.followups().last().map(|e| e.what.url.clone());
+            press(&mut a, KeyCode::Char('G'), now);
+            let opened = press(&mut a, KeyCode::Char('o'), now);
+            assert_eq!(opened, url.map(Action::Open));
+            press(&mut a, KeyCode::Enter, now);
+            assert_eq!(matches!(a.mode, Mode::Detail { .. }), n > 0);
+            press(&mut a, KeyCode::Esc, now);
+            assert_eq!(a.mode, Mode::Board);
+        }
+    }
+
+    #[test]
+    fn one_followup_is_settled_by_itself() {
+        let now = text::now();
+        let mut a = with_followups(now, 3);
+        let ids =
+            |a: &App| -> Vec<String> { a.followups().iter().map(|e| e.what.id.clone()).collect() };
+        let at = |a: &App| match &a.mode {
+            Mode::Followups { at, .. } => a.followups()[*at].what.id.clone(),
+            _ => panic!("{:?}", a.mode),
+        };
+        press(&mut a, KeyCode::Char('f'), now);
+        // It stays where it is, so that the same key takes it back.
+        for left in [2, 3, 2] {
+            press(&mut a, KeyCode::Char('d'), now);
+            assert_eq!(
+                (ids(&a), at(&a)),
+                (vec!["0".into(), "1".into(), "2".into()], "0".into())
+            );
+            assert_eq!(later::left(a.followups()[0].pr, &a.local).0, left);
+        }
+        let s = shot(&mut a, 90, 30, now, 0).join("\n");
+        assert!(
+            s.contains("[✓] cli-tool #12 · 完了") && s.contains("[ ] cli-tool #12 · 未対応"),
+            "{s}"
+        );
+        let pr = a.find(&a.followups()[0].pr.id.clone()).unwrap().clone();
+        assert_eq!(card_line(&pr, &a.local, now, a.labels).what, "後続対応 2件");
+        // In the details `n` goes to each, and `d` settles the one gone to.
+        press(&mut a, KeyCode::Enter, now);
+        shot(&mut a, 90, 30, now, 0);
+        press(&mut a, KeyCode::Char('n'), now);
+        press(&mut a, KeyCode::Char('n'), now);
+        press(&mut a, KeyCode::Char('d'), now);
+        assert_eq!(later::left(&pr, &a.local), (1, 1));
+        let done = later::of(&pr, &a.local).into_iter().map(|e| e.standing);
+        use Standing::{Done, Open};
+        assert_eq!(done.collect::<Vec<_>>(), [Done, Done, Open]);
+        // Without one, all of them.
+        shot(&mut a, 90, 30, now, 0);
+        press(&mut a, KeyCode::Char('g'), now);
+        press(&mut a, KeyCode::Char('d'), now + 5);
+        assert_eq!(later::left(&pr, &a.local), (0, 0));
+        // Back to how it was, with the two that were done before.
+        press(&mut a, KeyCode::Char('d'), now + 6);
+        assert_eq!(later::left(&pr, &a.local), (1, 1));
+    }
+
+    /// The same in the details, where a new one may come first.
+    #[test]
+    fn the_details_stay_on_the_same_followup() {
+        let now = text::now();
+        let mut a = with_followups(now, 2);
+        open(&mut a, 12);
+        shot(&mut a, 90, 30, now, 0);
+        for _ in 0..2 {
+            press(&mut a, KeyCode::Char('n'), now);
+        }
+        shot(&mut a, 90, 30, now, 0);
+        let mut b = (*a.board).clone();
+        let pr = b.prs.iter_mut().find(|p| p.number == 12).unwrap();
+        let all = &mut pr.detail.as_mut().unwrap().followups;
+        all.insert(0, later::tests::followup("new"));
+        a.set_board(Arc::new(b), now);
+        shot(&mut a, 90, 30, now, 0);
+        // And the last one when there are fewer.
+        for gone in ["", "0", "new"] {
+            let mut b = (*a.board).clone();
+            let pr = b.prs.iter_mut().find(|p| p.number == 12).unwrap();
+            let all = &mut pr.detail.as_mut().unwrap().followups;
+            all.retain(|f| f.id != gone);
+            a.set_board(Arc::new(b), now);
+            shot(&mut a, 90, 30, now, 0);
+            press(&mut a, KeyCode::Char('d'), now);
+            let done: Vec<_> = a.local.followups.keys().cloned().collect();
+            assert_eq!(done, ["1"], "{gone}");
+            press(&mut a, KeyCode::Char('d'), now);
+        }
+    }
+
+    /// The board changes under an open list, and `d` still means the one that
+    /// was chosen.
+    #[test]
+    fn the_choice_stays_on_the_same_followup() {
+        let now = text::now();
+        let mut a = with_followups(now, 3);
+        press(&mut a, KeyCode::Char('f'), now);
+        press(&mut a, KeyCode::Char('j'), now);
+        let chosen = |a: &App| match &a.mode {
+            Mode::Followups { at, .. } => a.followups().get(*at).map(|e| e.what.id.clone()),
+            _ => panic!("{:?}", a.mode),
+        };
+        let change = |a: &mut App, edit: &dyn Fn(&mut Vec<crate::model::Followup>)| {
+            let mut b = (*a.board).clone();
+            let pr = b.prs.iter_mut().find(|p| p.number == 12).unwrap();
+            edit(&mut pr.detail.as_mut().unwrap().followups);
+            a.set_board(Arc::new(b), now);
+        };
+        // An older one comes, and does not push the others down.
+        change(&mut a, &|f| {
+            f.push(crate::model::Followup {
+                at: 1,
+                ..later::tests::followup("new")
+            });
+        });
+        let ids: Vec<_> = a.followups().iter().map(|e| e.what.id.clone()).collect();
+        assert_eq!(ids, ["0", "1", "2", "new"]);
+        assert_eq!(chosen(&a).as_deref(), Some("1"));
+        change(&mut a, &|f| f.retain(|f| f.id != "0"));
+        assert_eq!(chosen(&a).as_deref(), Some("1"));
+        // It is gone, so the choice moves, but never beyond the end.
+        press(&mut a, KeyCode::Char('G'), now);
+        change(&mut a, &|f| f.retain(|f| f.id == "1"));
+        assert_eq!(chosen(&a).as_deref(), Some("1"));
+        change(&mut a, &|f| f.clear());
+        assert_eq!(chosen(&a), None);
+        assert_eq!(press(&mut a, KeyCode::Char('d'), now), None);
+    }
+
+    #[test]
+    fn a_followup_with_a_pull_request_says_which() {
+        let now = text::now();
+        let mut a = with_followups(now, 2);
+        let link = |repo: &str, state| crate::model::PrLink {
+            repo: repo.into(),
+            number: 15,
+            state,
+        };
+        let prs = &mut Arc::make_mut(&mut a.board).prs;
+        let d = prs.iter_mut().find(|p| p.number == 12).unwrap();
+        let d = d.detail.as_mut().unwrap();
+        d.maybe = vec![link("you/cli-tool", None), link("example/docs", None)];
+        d.followups[0].pr = Some(link("You/cli-tool", Some(crate::classify::PrState::Open)));
+        press(&mut a, KeyCode::Char('f'), now);
+        let s = shot(&mut a, 90, 30, now, 0).join("\n");
+        assert!(s.contains("[~] cli-tool #12 · #15 で対応中"), "{s}");
+        assert!(
+            s.contains("#15, docs#15 で対応しているかもしれません"),
+            "{s}"
+        );
+        press(&mut a, KeyCode::Char('j'), now);
+        press(&mut a, KeyCode::Char('d'), now);
+        // Only the one with a pull request is left.
+        let pr = a.board.prs.iter().find(|p| p.number == 12).unwrap().clone();
+        assert_eq!(later::left(&pr, &a.local), (1, 0));
+        let line = card_line(&pr, &a.local, now, a.labels);
+        assert_eq!(
+            (line.what.as_str(), line.short.as_str()),
+            ("後続対応 1件（PRあり）", "PRあり")
+        );
     }
 
     #[test]

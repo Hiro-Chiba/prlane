@@ -150,6 +150,17 @@ fn prs(now: Ts, t: &Sample) -> Vec<Pr> {
             author: "ken".into(),
             url: "https://github.com/you/cli-tool/pull/12#pullrequestreview-1".into(),
             excerpt: t.later.into(),
+            id: "3f0c2a91be".into(),
+            at: now - 6 * HOUR,
+            path: None,
+            line: None,
+            about: None,
+            resolved: None,
+            open_after_merge: false,
+            answers: vec![],
+            pr: None,
+            several: false,
+            done_at: None,
         }]
     });
     v.push(p);

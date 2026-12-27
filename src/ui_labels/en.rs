@@ -78,6 +78,7 @@ pub const LABELS: Labels = Labels {
     on_hold: "on hold",
     on_hold_for: |why| format!("on hold: {why}"),
     followups: |n| plural(n, "follow-up", "follow-ups"),
+    followups_in_pr: |n| format!("{}, in a PR", plural(n, "follow-up", "follow-ups")),
 
     short: Short {
         ci_failed: "CI failed",
@@ -99,6 +100,7 @@ pub const LABELS: Labels = Labels {
         no_review_needed: "CI passed",
         no_review_no_ci: "no CI",
         followups: |n| format!("{n} to do"),
+        has_pr: "in a PR",
     },
 
     sample: Sample {
@@ -145,6 +147,7 @@ pub const LABELS: Labels = Labels {
         ("n N", "next or previous comment, which o opens"),
         ("p", "put on hold, or resume"),
         ("d", "mark follow-ups done, or undo"),
+        ("f", "all follow-ups"),
         ("a", "only repositories of your organizations, or all"),
         ("x", "exclude this repository"),
         ("u", "undo the last exclusion"),
@@ -193,6 +196,18 @@ pub const LABELS: Labels = Labels {
     detail_done: ("d", "mark follow-ups done"),
     detail_undo: ("d", "reopen follow-ups"),
 
+    followups_empty: "No follow-ups",
+    followups_footer: &[
+        ("jk", "choose"),
+        ("d", "done, or undo"),
+        ("o", "open"),
+        ("enter", "details"),
+        ("esc", "close"),
+    ],
+    followup_open: "to do",
+    followup_in: |pr| format!("in {pr}"),
+    followup_maybe: |prs| format!("maybe in {prs}"),
+
     repos_title: "Repositories to exclude",
     repos_empty: "No repositories yet",
     repos_footer: &[
@@ -211,6 +226,8 @@ pub const LABELS: Labels = Labels {
     followup_done: |pr| format!("Marked the follow-ups of {pr} as done"),
     followup_undone: |pr| format!("Reopened the follow-ups of {pr}"),
     no_followups: "This pull request has no follow-ups",
+    one_followup_done: |pr| format!("Marked one follow-up of {pr} as done"),
+    one_followup_undone: |pr| format!("Reopened one follow-up of {pr}"),
     done: "done",
     cannot_open: |url| format!("Cannot open the browser: {url}"),
     cannot_save: |why| format!("Cannot save: {why}"),
@@ -260,6 +277,19 @@ Exit codes:
     cli_status_branch: "Find the pull request by its branch",
     cli_status_max_age: "Exit with 3 when the data is older than this many seconds",
     cli_status_refresh: "Fetch from GitHub first",
+    cli_followups: "List what reviewers left for another pull request, without contacting GitHub",
+    cli_followups_after: "\
+Examples:
+  prlane followups                      What is left, with the oldest first
+  prlane followups --json web-app#142   Those of one pull request, with the whole comments
+  prlane followups done 3f0c2a91be      Mark one as done
+A pull request whose description links to the comment takes care of it, and once
+that one is merged, the follow-up is done. The exit codes are those of status.",
+    cli_followups_target: "An id, or a pull request as for status",
+    cli_followups_all: "What is done, too",
+    cli_followups_done: "Mark as done",
+    cli_followups_reopen: "Mark as not done",
+    cli_followups_id: "The id of a follow-up",
     cli_config: "Show or change settings",
     cli_config_exclude: "Leave a repository off the board",
     cli_config_include: "Bring an excluded repository back",

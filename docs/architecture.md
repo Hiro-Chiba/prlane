@@ -5,6 +5,7 @@ prlane is a single binary. Data flows one way, and each part can be tested witho
 | Part | Files | Role |
 | --- | --- | --- |
 | Rules | `classify.rs` | Puts a pull request into one lane. Pure, no input or output |
+| Follow-ups | `later.rs`, `followups.rs` | Finds them in a text and says which are done, and the command that prints them |
 | Reading | `query.rs`, `digest.rs` | Queries, and the reduction of answers to facts |
 | State | `store.rs`, `model.rs` | Merges answers into the board and notices changes |
 | Fetching | `engine.rs`, `pace.rs`, `client.rs` | Picks the next query and how long to wait |
@@ -46,7 +47,7 @@ Some choices behind this:
 - **A short "unknown" does not move a card.** Every merge makes GitHub work out mergeability again. For the same commit, the last answer stays until the new one arrives, and `status` says that it is being checked.
 - **New commits after an approval** keep the card where GitHub's decision puts it, with a note.
 - **Unknown values** from GitHub count as unfinished or not approved, never as ready.
-- **Follow-ups** are found by searching for phrases, because GitHub has no such concept. The wording is shown so that a person can judge.
+- **Follow-ups** are found by searching for phrases, because GitHub has no such concept. The wording is shown so that a person can judge. One shown too often costs a key, one that is missed is forgotten, so in doubt it is listed and stays open. Only a link to the comment itself, or my own answer in its thread, connects it to another pull request. What is not done keeps its merged pull request on the board, up to 200 of them.
 
 ## Fetching
 
@@ -60,7 +61,7 @@ GitHub allows [5,000 points an hour for each user](https://docs.github.com/en/gr
 | Details | When something changed, 10 at a time | 4 |
 | Checks | When CI fails, 20 at a time | 1 |
 
-The watch asks for no nested list, so watching everything costs the same as watching one. A fingerprint of the answer tells which pull requests need their details again. Some changes leave no mark there, such as a resolved thread. Those with open comments are therefore read again every 30 seconds and the rest every ten minutes, at most ten with each list.
+The watch asks for no nested list, so watching everything costs the same as watching one. A fingerprint of the answer tells which pull requests need their details again. Some changes leave no mark there, such as a resolved thread. Those with open comments are therefore read again every 30 seconds, those merged on an earlier day every hour, those merged more than 14 days ago once a day, and the rest every ten minutes, at most ten with each list.
 
 The board holds the pull requests of all repositories that are not excluded, whether or not it is limited to organizations. The screen and `status` leave out the rest, so after the first time, switching asks for nothing and brings everything back at once.
 
@@ -83,7 +84,7 @@ The fetcher holds a file lock. The system releases it when the process ends in a
 - `board.json` is replaced only when the board changed.
 - `talks/` has one file for each pull request on the board, with its description and the whole conversation. It is about ten times as large as the board and seldom needed, so it stays out of memory. It is read when someone opens the details or asks `status` for that pull request, and deleted when the pull request leaves the board.
 - `pulse.json` is small and replaced after every check. It says how fresh the board is.
-- `local.json` holds what was noted here: holds and finished follow-ups.
+- `local.json` holds what was noted here: holds and finished follow-ups. A follow-up is known by a hash of the address and the words of its comment, so one that was reworded is open again.
 
 Every window also watches `local.json` and the settings, so a change in one shows in the others. A window saves the one setting that was changed, never its whole copy.
 

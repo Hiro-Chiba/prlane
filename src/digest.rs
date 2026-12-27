@@ -2,16 +2,18 @@
 
 use crate::classify::{Ci, Facts, Reason};
 use crate::config::Rules;
+use crate::later::{self, Found};
 use crate::model::{Check, Detail, Followup, Note, Pr, Who};
 use crate::query::{Actor, Context, RawChecks, RawDetail, Review, ReviewState, Reviewer, Thread};
-use crate::talk::State;
+use crate::talk::{State, readable};
 use crate::text::{self, Ts, clean, excerpt};
 use crate::ui_labels::Labels;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const EXCERPT_CHARS: usize = 160;
 const MAX_NOTES: usize = 30;
 const MAX_CHECKS: usize = 10;
+const MAX_ANSWERS: usize = 10;
 
 /// GitHub shows accounts that no longer exist as `ghost`.
 pub fn login(a: &Option<Actor>) -> &str {
@@ -35,33 +37,6 @@ fn said(body: &str) -> String {
         }
     }
     s
-}
-
-/// Cuts out the part around a phrase such as "separate PR". Spaces and case do not matter.
-pub fn find_followup(body: &str, patterns: &[String]) -> Option<String> {
-    let body = said(body);
-    // Search without spaces, then map back to the original place.
-    let mut squeezed = String::new();
-    let mut origin = Vec::new();
-    for (i, c) in body.chars().enumerate() {
-        if c == ' ' {
-            continue;
-        }
-        for l in c.to_lowercase() {
-            squeezed.push(l);
-            origin.push(i);
-        }
-    }
-    patterns
-        .iter()
-        .map(|p| p.split_whitespace().collect::<String>().to_lowercase())
-        .filter(|p| !p.is_empty())
-        .filter_map(|p| squeezed.find(&p))
-        .min()
-        .map(|byte| {
-            let at = origin[squeezed[..byte].chars().count()];
-            excerpt(&body, Some(at), EXCERPT_CHARS)
-        })
 }
 
 pub fn is_pending(pending: &[Who], name: &str) -> bool {
@@ -207,34 +182,9 @@ pub fn detail(raw: &RawDetail, viewer: &str, rules: &Rules) -> Detail {
         .collect();
     comments.sort_by_key(|c| c.at);
 
-    let mut followups = Vec::new();
-    for r in reviews.iter().filter(others) {
-        if r.author.as_ref().is_some_and(Actor::is_bot) {
-            continue;
-        }
-        if let Some(e) = find_followup(&r.body_text, &rules.followup_phrases) {
-            followups.push(Followup {
-                author: login(&r.author).to_owned(),
-                url: clean(&r.url),
-                excerpt: e,
-            });
-        }
-    }
-    for t in raw.review_threads.nodes.iter().filter(|t| !t.is_resolved) {
-        let hit = t.comments.nodes.iter().find_map(|c| {
-            if is_me(&c.author) || c.author.as_ref().is_some_and(Actor::is_bot) {
-                return None;
-            }
-            find_followup(&c.body_text, &rules.followup_phrases).map(|e| (c, e))
-        });
-        if let Some((c, e)) = hit {
-            followups.push(Followup {
-                author: login(&c.author).to_owned(),
-                url: clean(&c.url),
-                excerpt: e,
-            });
-        }
-    }
+    let mut followups = followups(raw, viewer, rules);
+    let followups_left_out = followups.len().saturating_sub(MAX_NOTES);
+    followups.truncate(MAX_NOTES);
 
     let hold_label = raw
         .labels
@@ -254,7 +204,6 @@ pub fn detail(raw: &RawDetail, viewer: &str, rules: &Rules) -> Detail {
         threads.truncate(MAX_NOTES);
         threads_truncated = true;
     }
-    followups.truncate(MAX_NOTES);
     Detail {
         blockers,
         approvals,
@@ -265,8 +214,133 @@ pub fn detail(raw: &RawDetail, viewer: &str, rules: &Rules) -> Detail {
         threads_truncated,
         comments,
         followups,
+        followups_left_out,
+        maybe: vec![],
+        mentions: later::mentions(&readable(&raw.body)),
         hold_label,
         missing: false,
+        unread: false,
+    }
+}
+
+/// What others left for another pull request: in the text of a review, on a
+/// line of the code, or in the comments below.
+fn followups(raw: &RawDetail, viewer: &str, rules: &Rules) -> Vec<Followup> {
+    let mut out: Vec<Followup> = Vec::new();
+    let mut taken = HashSet::new();
+    let theirs = |a: &Option<Actor>| {
+        let a = a.as_ref();
+        a.is_none_or(|a| a.login != viewer && !a.is_bot())
+    };
+    // Without Markdown only in old tests and on odd servers.
+    let words = |body: &str, text: &str| {
+        let from = if body.trim().is_empty() { text } else { body };
+        readable(from)
+    };
+    let mut add = |found: Found, author: &Option<Actor>, url: &str, at: Ts| {
+        let url = clean(url);
+        let id = later::id(&url, &found.text, &taken);
+        taken.insert(id.clone());
+        out.push(Followup {
+            author: login(author).to_owned(),
+            url,
+            excerpt: found.excerpt,
+            id,
+            at,
+            path: None,
+            line: None,
+            about: found.about,
+            resolved: None,
+            open_after_merge: false,
+            answers: vec![],
+            several: false,
+            pr: None,
+            done_at: None,
+        });
+        out.len() - 1
+    };
+    let mut places: Vec<(usize, &Thread, usize)> = Vec::new();
+    for r in raw.reviews.iter().flat_map(|n| &n.nodes) {
+        if !theirs(&r.author) {
+            continue;
+        }
+        let body = words(&r.body, &r.body_text);
+        for f in later::find(&body, &rules.followup_phrases) {
+            add(f, &r.author, &r.url, r.submitted_at.unwrap_or(0));
+        }
+    }
+    for t in &raw.review_threads.nodes {
+        let mut before = false;
+        for (n, c) in t.comments.nodes.iter().enumerate() {
+            if !theirs(&c.author) {
+                continue;
+            }
+            let body = words(&c.body, &c.body_text);
+            let found = later::find(&body, &rules.followup_phrases);
+            // Said again, as in "yes, a separate PR is fine".
+            let again = |f: &Found| before && later::only_agrees(&f.text, &rules.followup_phrases);
+            let found: Vec<Found> = found.into_iter().filter(|f| !again(f)).collect();
+            before |= !found.is_empty();
+            for mut f in found {
+                let root = &t.comments.nodes[0];
+                if n > 0 && f.about.is_none() && later::is_bare(&f.text) {
+                    let root = clean(&words(&root.body, &root.body_text));
+                    f.about = Some(later::shorten(&root)).filter(|s| !s.is_empty());
+                }
+                places.push((add(f, &c.author, &c.url, c.created_at), t, n));
+            }
+        }
+    }
+    for c in raw.comments.nodes.iter().filter(|c| theirs(&c.author)) {
+        let body = words(&c.body, &c.body_text);
+        for f in later::find(&body, &rules.followup_phrases) {
+            add(f, &c.author, &c.url, c.created_at);
+        }
+    }
+    for &(i, t, n) in &places {
+        let f = &mut out[i];
+        f.several = places.iter().filter(|p| std::ptr::eq(p.1, t)).count() > 1;
+        f.path = Some(t.path.clone());
+        f.line = t.line;
+        f.resolved = Some(t.is_resolved);
+        let after = t.comments.nodes.iter().skip(n + 1);
+        for c in after.filter(|c| c.author.as_ref().is_some_and(|a| a.login == viewer)) {
+            f.answers
+                .extend(later::mentions(&words(&c.body, &c.body_text)));
+        }
+        for m in &mut f.answers {
+            m.place = None;
+        }
+        f.answers.truncate(MAX_ANSWERS);
+    }
+    out
+}
+
+/// Says which follow-ups may still be there although this answer does not have
+/// them: those in a list that was longer than what was asked for.
+pub fn unseen(raw: &RawDetail) -> impl Fn(&Followup) -> bool + use<> {
+    let threads = &raw.review_threads;
+    let said = || threads.nodes.iter().flat_map(|t| &t.comments.nodes);
+    let reviews = raw.reviews.iter().flat_map(|r| &r.nodes).map(|r| &r.url);
+    let below = raw.comments.nodes.iter().map(|c| &c.url);
+    let lines = said().map(|c| &c.url);
+    let here: HashSet<String> = reviews
+        .chain(below)
+        .chain(lines)
+        .map(|u| clean(u))
+        .collect();
+    let reviews = raw.reviews.as_ref();
+    let reviews = reviews.is_some_and(|r| r.total_count > r.nodes.len());
+    let below = raw.comments.total_count > raw.comments.nodes.len();
+    let mut each = threads.nodes.iter().map(|t| &t.comments);
+    let lines =
+        threads.total_count > threads.nodes.len() || each.any(|c| c.total_count > c.nodes.len());
+    move |f| {
+        let place = f.url.split_once('#').map_or("", |(_, p)| p);
+        let cut = reviews && place.starts_with("pullrequestreview-")
+            || below && place.starts_with("issuecomment-")
+            || lines && place.starts_with("discussion_r");
+        cut && !here.contains(&f.url)
     }
 }
 
@@ -728,17 +802,180 @@ pub mod tests {
             "別 pr で",
             "別プルリクで",
         ] {
-            assert!(find_followup(hit, &p).is_some(), "{hit}");
+            assert_eq!(later::find(hit, &p).len(), 1, "{hit}");
         }
         for miss in ["この別名PRは", "LGTM", "別の画面で確認"] {
-            assert!(find_followup(miss, &p).is_none(), "{miss}");
+            assert!(later::find(miss, &p).is_empty(), "{miss}");
         }
         let d = digest(json!({
             "reviews": {"nodes": [review("aki", "APPROVED", 11, "LGTM。検索は別PRで"), review("me", "COMMENTED", 11, "別PRでやります")]},
             "reviewThreads": {"totalCount": 2, "nodes": [
                 thread(false, &[("aki", "命名は別PRで")]), thread(true, &[("aki", "別PRで")])]}
         }));
-        assert_eq!(d.followups.len(), 2);
+        // Resolving a thread does not do the work, and mine are not asked of me.
+        assert_eq!(d.followups.len(), 3);
+        let resolved: Vec<_> = d.followups.iter().map(|f| f.resolved).collect();
+        assert_eq!(resolved, [None, Some(false), Some(true)]);
+    }
+
+    #[test]
+    fn a_followup_knows_its_place_and_my_answers() {
+        let c = |who: &str, body: &str| {
+            json!({"body": body, "bodyText": "", "url": format!("u-{body}"),
+            "createdAt": "2026-01-11T00:00:00Z", "author": user(who)})
+        };
+        let mut bot = c("ci", "A separate PR would be better");
+        bot["author"]["__typename"] = json!("Bot");
+        let t = |nodes: Vec<serde_json::Value>| {
+            json!({"isResolved": true, "path": "src/a.ts", "line": 3,
+            "comments": {"nodes": nodes}})
+        };
+        let d = digest(json!({
+            "body": "Closes #7. Follows https://github.com/example/web/pull/5#discussion_r9",
+            "reviewThreads": {"totalCount": 3, "nodes": [
+                t(vec![c("aki", "This list is read twice."), c("me", "May I do it later? #1"),
+                    c("aki", "Yes, a separate PR is fine"), c("me", "Did it in example/web#12"),
+                    c("aki", "Thanks, a separate PR it is")]),
+                t(vec![bot.clone(), c("me", "In a separate PR")]),
+                t(vec![c("aki", "Fine."), c("bo", "One more thing in the same place, which can go to a separate PR")]),
+            ]},
+            "comments": {"nodes": [c("bo", "The docs can follow in a follow-up PR"), bot, c("me", "separate PR")]},
+        }));
+        let got: Vec<_> = d.followups.iter().map(|f| f.excerpt.as_str()).collect();
+        assert_eq!(
+            got,
+            [
+                "Yes, a separate PR is fine",
+                "One more thing in the same place, which can go to a separate PR",
+                "The docs can follow in a follow-up PR"
+            ]
+        );
+        let f = &d.followups[0];
+        assert_eq!((f.path.as_deref(), f.line), (Some("src/a.ts"), Some(3)));
+        assert_eq!(f.about.as_deref(), Some("This list is read twice."));
+        // Only what I said after it.
+        assert_eq!(f.answers.len(), 1);
+        assert_eq!(
+            (f.answers[0].repo.as_str(), f.answers[0].number),
+            ("example/web", 12)
+        );
+        assert_eq!(d.followups[1].about, None);
+        assert_eq!(
+            (d.followups[2].path.as_ref(), d.followups[2].resolved),
+            (None, None)
+        );
+        assert_eq!(d.mentions.len(), 2);
+    }
+
+    #[test]
+    fn each_point_in_a_thread_counts() {
+        let texts = |comments: &[(&str, &str)]| -> Vec<String> {
+            let nodes: Vec<_> = comments
+                .iter()
+                .enumerate()
+                .map(|(i, (who, body))| {
+                    json!({"body": body, "bodyText": "", "url": format!("u{i}"),
+                    "createdAt": "2026-01-11T00:00:00Z", "author": user(who)})
+                })
+                .collect();
+            let t = json!({"isResolved": false, "path": "a.ts", "line": 3,
+                "comments": {"nodes": nodes}});
+            let d = digest(json!({"reviewThreads": {"totalCount": 1, "nodes": [t]}}));
+            d.followups.into_iter().map(|f| f.excerpt).collect()
+        };
+        assert_eq!(
+            texts(&[(
+                "aki",
+                "名前は別PRで大丈夫です。\nテストも別PRで大丈夫です。"
+            )])
+            .len(),
+            2
+        );
+        assert_eq!(
+            texts(&[
+                ("aki", "名前は別PRで大丈夫です"),
+                ("me", "はい"),
+                ("aki", "ありがとうございます、別PRで大丈夫です"),
+                ("aki", "テスト追加も別PRでお願いします"),
+            ]),
+            ["名前は別PRで大丈夫です", "テスト追加も別PRでお願いします"]
+        );
+        // "Too" is about something new.
+        assert_eq!(
+            texts(&[
+                ("aki", "名前は別PRで大丈夫です"),
+                ("me", "テストの追加はどうしますか？"),
+                ("aki", "それも別PRで大丈夫です"),
+                ("me", "And the index?"),
+                ("aki", "That can go to a separate PR too"),
+            ])
+            .len(),
+            3
+        );
+        // The first one counts, however little it says.
+        assert_eq!(texts(&[("aki", "別PRで大丈夫です")]).len(), 1);
+    }
+
+    /// Only what is missing because a list was too long may still be there.
+    #[test]
+    fn what_an_answer_left_out_is_known() {
+        let at = |place: &str| Followup {
+            url: format!("https://github.com/x#{place}"),
+            ..later::tests::followup("1")
+        };
+        let all = ["pullrequestreview-1", "issuecomment-1", "discussion_r1"];
+        let left_out = |edit: &dyn Fn(&mut serde_json::Value)| -> Vec<bool> {
+            let mut v = json!({
+                "reviews": {"totalCount": 0, "nodes": []}, "comments": {"totalCount": 0, "nodes": []},
+                "reviewThreads": {"totalCount": 1, "nodes": [thread(false, &[("aki", "x")])]}
+            });
+            edit(&mut v);
+            let f = unseen(&raw(v));
+            all.iter().map(|p| f(&at(p))).collect()
+        };
+        assert_eq!(left_out(&|_| {}), [false; 3]);
+        assert_eq!(
+            left_out(&|v| v["reviews"]["totalCount"] = json!(1)),
+            [true, false, false]
+        );
+        assert_eq!(
+            left_out(&|v| v["comments"]["totalCount"] = json!(1)),
+            [false, true, false]
+        );
+        assert_eq!(
+            left_out(&|v| v["reviewThreads"]["totalCount"] = json!(2)),
+            [false, false, true]
+        );
+        assert_eq!(
+            left_out(&|v| {
+                v["reviewThreads"]["nodes"][0]["comments"]["totalCount"] = json!(2);
+            }),
+            [false, false, true]
+        );
+        // It is there, and says something else now.
+        assert_eq!(
+            left_out(&|v| {
+                v["reviewThreads"]["totalCount"] = json!(2);
+                v["reviewThreads"]["nodes"][0]["comments"]["nodes"][0]["url"] =
+                    json!("https://github.com/x#discussion_r1");
+            }),
+            [false; 3]
+        );
+    }
+
+    /// As many as are kept, and one more.
+    #[test]
+    fn too_many_followups_are_counted() {
+        for (n, left_out) in [(MAX_NOTES, 0), (MAX_NOTES + 1, 1)] {
+            let body: String = (0..n)
+                .map(|i| format!("- {i} in a separate PR\n"))
+                .collect();
+            let d = digest(json!({"reviews": {"nodes": [review("aki", "APPROVED", 11, &body)]}}));
+            assert_eq!(
+                (d.followups.len(), d.followups_left_out),
+                (MAX_NOTES, left_out)
+            );
+        }
     }
 
     #[test]

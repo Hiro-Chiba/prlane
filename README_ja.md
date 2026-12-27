@@ -58,6 +58,7 @@ prlane status --json   # 保存した状況をスクリプトから読む
 | `a` | 所属組織のみ・すべての表示を切り替える |
 | `x` / `u` | リポジトリを除外・元に戻す |
 | `p` / `d` | 保留にする・後続対応を完了にする |
+| `f` | 「別PRで」と言われたものの一覧 |
 | `?` | すべてのキー |
 | `q` | 終了 |
 
@@ -75,6 +76,7 @@ prlane status --json   # 保存した状況をスクリプトから読む
 prlane status --json                       # 開いているPRと、次にやること
 prlane status --json web-app#142           # 1つのPRと、未返信の指摘の全文
 prlane status --json --column needs_work   # 1つのレーン
+prlane followups --json                    # レビューで別のPRに回されたもの
 ```
 
 `prlane skill`は、GitHubに問い合わせる前にここを見るよう、AIエージェントに教えるスキルを出力します。

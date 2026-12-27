@@ -2,7 +2,8 @@
 
 use crate::classify::Column;
 use crate::config::{Config, Density, Scope};
-use crate::files::{Done, Hold, Local};
+use crate::files::{Hold, Local};
+use crate::later::{self, Edit, Entry, Standing};
 use crate::model::{Board, Pr, Pulse};
 use crate::query::DETAIL_MAX;
 use crate::talk::Talk;
@@ -41,6 +42,13 @@ pub enum Mode {
         at: Option<usize>,
     },
     Help,
+    /// All follow-ups, and which one is chosen.
+    Followups {
+        at: usize,
+        /// Their ids as they were listed at first. They keep their places while
+        /// the list is open, so that `d` twice is about the same one.
+        order: Vec<String>,
+    },
     Repos {
         list: Vec<String>,
         at: usize,
@@ -61,6 +69,16 @@ pub enum Hit {
     Open(String, Option<String>),
     /// Switches between all repositories and those of organizations.
     Repositories,
+}
+
+/// A place in the details that `n` goes to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Anchor {
+    pub line: usize,
+    /// What `o` opens there.
+    pub url: Option<String>,
+    /// The id of the follow-up that begins there.
+    pub followup: Option<String>,
 }
 
 /// Work that reaches outside the screen, done by the event loop.
@@ -99,7 +117,7 @@ impl ConfigEdit {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LocalEdit {
     Hold(String, Option<Hold>),
-    Done(String, Option<Done>),
+    Followups(Edit),
 }
 
 impl LocalEdit {
@@ -111,12 +129,7 @@ impl LocalEdit {
             LocalEdit::Hold(id, None) => {
                 l.holds.remove(&id);
             }
-            LocalEdit::Done(id, Some(d)) => {
-                l.done.insert(id, d);
-            }
-            LocalEdit::Done(id, None) => {
-                l.done.remove(&id);
-            }
+            LocalEdit::Followups(e) => e.apply(l),
         }
     }
 }
@@ -162,7 +175,7 @@ pub struct App {
     /// none to read.
     pub talk: Option<(String, Option<Talk>)>,
     /// Where each comment begins in the details, and how many lines fit.
-    pub anchors: Vec<(usize, Option<String>)>,
+    pub anchors: Vec<Anchor>,
     pub page: usize,
 }
 
@@ -207,7 +220,9 @@ impl App {
             self.show_tops();
         }
         let before = self.scope().owners;
+        let chosen = self.chosen_followup();
         self.board = b;
+        self.stay_at_followup(chosen);
         self.switched(&before);
         // The conversation may have gone on.
         self.talk = None;
@@ -265,7 +280,9 @@ impl App {
     /// Takes over notes made in another window.
     pub fn set_local(&mut self, local: Local, now: Ts) {
         if local != self.local {
+            let chosen = self.chosen_followup();
             self.local = local;
+            self.stay_at_followup(chosen);
             self.arrange(now);
             self.slide = self.cfg.animation;
         }
@@ -423,6 +440,10 @@ impl App {
                 self.mode = Mode::Board;
                 None
             }
+            Mode::Followups { at, .. } => {
+                let at = *at;
+                self.followups_key(k.code, at, now)
+            }
             Mode::Repos { list, at } => match k.code {
                 KeyCode::Char('j') | KeyCode::Down => {
                     *at = (*at + 1).min(list.len().saturating_sub(1));
@@ -479,25 +500,24 @@ impl App {
                     let next = match *at {
                         Some(i) => Some(i + 1),
                         None if *top == 0 => Some(0),
-                        None => self.anchors.iter().position(|(line, _)| line > top),
+                        None => self.anchors.iter().position(|a| a.line > *top),
                     };
-                    if let Some((i, (line, _))) = next.and_then(|i| Some((i, self.anchors.get(i)?)))
-                    {
-                        (*top, *at) = (*line, Some(i));
+                    if let Some((i, a)) = next.and_then(|i| Some((i, self.anchors.get(i)?))) {
+                        (*top, *at) = (a.line, Some(i));
                     }
                     None
                 }
                 KeyCode::Char('N') => {
                     let before = match *at {
                         Some(i) => i.checked_sub(1),
-                        None => self.anchors.iter().rposition(|(line, _)| line < top),
+                        None => self.anchors.iter().rposition(|a| a.line < *top),
                     };
-                    *top = before.map_or(0, |i| self.anchors[i].0);
+                    *top = before.map_or(0, |i| self.anchors[i].line);
                     *at = before;
                     None
                 }
                 KeyCode::Char('o') => {
-                    let chosen = at.and_then(|i| self.anchors.get(i)?.1.clone());
+                    let chosen = at.and_then(|i| self.anchors.get(i)?.url.clone());
                     let pr = self.board.prs.iter().find(|p| p.id == *id);
                     chosen.or(pr.map(|p| p.url.clone())).map(Action::Open)
                 }
@@ -513,7 +533,8 @@ impl App {
                 }
                 KeyCode::Char('d') => {
                     let id = id.clone();
-                    self.toggle_followups(&id, now)
+                    let one = at.and_then(|i| self.anchors.get(i)?.followup.clone());
+                    self.toggle_followups(&id, one, now)
                 }
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => {
                     self.mode = Mode::Board;
@@ -550,6 +571,11 @@ impl App {
                 };
             }
             KeyCode::Char('?') => self.mode = Mode::Help,
+            KeyCode::Char('f') => {
+                let all = self.followups();
+                let order = all.iter().map(|e| e.what.id.clone()).collect();
+                self.mode = Mode::Followups { at: 0, order };
+            }
             KeyCode::Char('o') => return self.current().map(|p| Action::Open(p.url.clone())),
             KeyCode::Char('r') => {
                 self.say(l.refreshing.to_owned(), now);
@@ -601,7 +627,7 @@ impl App {
             }
             KeyCode::Char('d') => {
                 let id = self.current()?.id.clone();
-                return self.toggle_followups(&id, now);
+                return self.toggle_followups(&id, None, now);
             }
             _ => {}
         }
@@ -624,23 +650,101 @@ impl App {
         self.save(ConfigEdit::OrganizationsOnly(on), now)
     }
 
-    fn toggle_followups(&mut self, id: &str, now: Ts) -> Option<Action> {
+    /// All follow-ups on the board, in the order in which they are listed.
+    /// While the list is open, new ones come last.
+    pub fn followups(&self) -> Vec<Entry<'_>> {
+        let scope = self.scope();
+        let shown = self.board.prs.iter().filter(|p| scope.includes(&p.repo));
+        let mut all = later::list(shown, &self.local);
+        if let Mode::Followups { order, .. } = &self.mode {
+            all.sort_by_key(|e| {
+                let place = order.iter().position(|id| *id == e.what.id);
+                place.unwrap_or(order.len())
+            });
+        }
+        all
+    }
+
+    fn go_to_followup(&mut self, to: usize) {
+        let last = self.followups().len().saturating_sub(1);
+        if let Mode::Followups { at, .. } = &mut self.mode {
+            *at = to.min(last);
+        }
+    }
+
+    fn chosen_followup(&self) -> Option<String> {
+        let Mode::Followups { at, .. } = &self.mode else {
+            return None;
+        };
+        Some(self.followups().get(*at)?.what.id.clone())
+    }
+
+    /// Goes on with the same one after the list has changed.
+    fn stay_at_followup(&mut self, chosen: Option<String>) {
+        let Mode::Followups { at, .. } = &self.mode else {
+            return;
+        };
+        let at = *at;
+        let all = self.followups();
+        let same = all.iter().position(|e| Some(&e.what.id) == chosen.as_ref());
+        self.go_to_followup(same.unwrap_or(at));
+    }
+
+    fn followups_key(&mut self, code: KeyCode, at: usize, now: Ts) -> Option<Action> {
+        match code {
+            KeyCode::Char('j') | KeyCode::Down => self.go_to_followup(at + 1),
+            KeyCode::Char('k') | KeyCode::Up => self.go_to_followup(at.saturating_sub(1)),
+            KeyCode::Char('g') | KeyCode::Home => self.go_to_followup(0),
+            KeyCode::Char('G') | KeyCode::End => self.go_to_followup(usize::MAX),
+            KeyCode::Esc | KeyCode::Char('q' | 'f') => self.mode = Mode::Board,
+            KeyCode::Char('o') => {
+                let url = self.followups().get(at)?.what.url.clone();
+                return Some(Action::Open(url));
+            }
+            KeyCode::Enter => {
+                let id = self.followups().get(at)?.pr.id.clone();
+                self.mode = Mode::Detail {
+                    id,
+                    top: 0,
+                    at: None,
+                };
+            }
+            KeyCode::Char('d') => {
+                let all = self.followups();
+                let e = all.get(at)?;
+                let (pr, one) = (e.pr.id.clone(), e.what.id.clone());
+                return self.toggle_followups(&pr, Some(one), now);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Marks them as done, or takes that back. Without `one`, all of them.
+    fn toggle_followups(&mut self, id: &str, one: Option<String>, now: Ts) -> Option<Action> {
         let l = self.labels;
         let pr = self.find(id)?;
-        let count = pr.detail.as_ref().map_or(0, |d| d.followups.len());
+        let all = later::all(pr);
         let label = pr.label();
-        let open = view::open_followups(pr, &self.local) > 0;
-        if count == 0 {
+        if all.is_empty() {
             self.say(l.no_followups.to_owned(), now);
             return None;
         }
-        let (message, done) = if open {
-            (l.followup_done, Some(Done { count, at: now }))
-        } else {
-            (l.followup_undone, None)
+        let mut edit = Edit::of_all(pr, &self.local, now);
+        if let Some(id) = &one {
+            let chosen = all.iter().find(|f| f.id == *id)?;
+            edit.done = later::standing(pr, chosen, &self.local) != Standing::Done;
+            edit.ids = vec![id.clone()];
+        }
+        let done = edit.done;
+        let message = match (one.is_some() && all.len() > 1, done) {
+            (true, true) => l.one_followup_done,
+            (true, false) => l.one_followup_undone,
+            (false, true) => l.followup_done,
+            (false, false) => l.followup_undone,
         };
         self.say(message(&label), now);
-        Some(Action::EditLocal(LocalEdit::Done(id.to_owned(), done)))
+        Some(Action::EditLocal(LocalEdit::Followups(edit)))
     }
 
     pub fn mouse(&mut self, m: MouseEvent, ms: u64) -> Option<Action> {
@@ -689,6 +793,10 @@ impl App {
                 } else {
                     top.saturating_sub(1)
                 };
+            }
+            Mode::Followups { at, .. } => {
+                let at = if down { *at + 1 } else { at.saturating_sub(1) };
+                self.go_to_followup(at);
             }
             Mode::Board => {
                 let Some(Hit::Lane(c)) = under(self, |h| matches!(h, Hit::Lane(_))) else {

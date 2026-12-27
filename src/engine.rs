@@ -9,12 +9,13 @@ use crate::classify::{Ci, PrState};
 use crate::client::{FetchError, Reply, Transport};
 use crate::config::{Config, Rules, Scope, valid_repo};
 use crate::digest;
+use crate::files::Local;
 use crate::model::{Board, FILE_VERSION, Pulse};
 use crate::pace::{Pace, Quota};
 use crate::query::{self, *};
 use crate::store::Store;
 use crate::talk::{self, Talk};
-use crate::text::{HOUR, Ts, day_start, iso, month_start};
+use crate::text::{DAY, HOUR, Ts, day_start, iso, month_start};
 use crate::ui_labels::Labels;
 use serde_json::json;
 use std::collections::HashSet;
@@ -23,6 +24,11 @@ use std::time::Instant;
 /// How often to look again without any sign of change. Sooner with open threads.
 const REVIEW_TALKING_SECS: i64 = 30;
 const REVIEW_QUIET_SECS: i64 = 600;
+/// Merged before today, and only here for its follow-ups.
+const REVIEW_MERGED_SECS: i64 = HOUR;
+/// Merged longer ago than this, hardly anything happens there any more.
+const OLD_SECS: i64 = 14 * DAY;
+const REVIEW_OLD_SECS: i64 = DAY;
 const REFRESH_CHECKS_SECS: i64 = 300;
 /// Before trying again when the details of a pull request cannot be read.
 const BROKEN_SECS: i64 = 300;
@@ -145,6 +151,11 @@ impl<T: Transport> Engine<T> {
 
     pub fn board(&self) -> &Board {
         &self.store.board
+    }
+
+    /// What was noted here. A follow-up that is not done keeps its pull request.
+    pub fn set_local(&mut self, local: Local) {
+        self.store.local = local;
     }
 
     /// `true` once after every change to the board.
@@ -283,7 +294,12 @@ impl<T: Transport> Engine<T> {
                     let missing = d.is_some_and(|d| d.missing);
                     let talking = p.state == PrState::Open
                         && d.is_some_and(|d| !d.threads.is_empty() || !d.comments.is_empty());
-                    let after = if missing {
+                    let merged = p.merged_at.filter(|_| p.state == PrState::Merged);
+                    let after = if merged.is_some_and(|at| at < now - OLD_SECS) {
+                        REVIEW_OLD_SECS
+                    } else if merged.is_some_and(|at| at < day_start(now)) {
+                        REVIEW_MERGED_SECS
+                    } else if missing {
                         BROKEN_SECS
                     } else if talking {
                         REVIEW_TALKING_SECS
@@ -350,15 +366,16 @@ impl<T: Transport> Engine<T> {
                 let threads = *threads;
                 self.take_nodes(ids, r.data.nodes, |me, raw| {
                     let d = digest::detail(&raw, &viewer, &me.rules);
-                    if threads < THREADS_WIDE
-                        && raw.review_threads.total_count > raw.review_threads.nodes.len()
-                    {
+                    let more = threads < THREADS_WIDE
+                        && raw.review_threads.total_count > raw.review_threads.nodes.len();
+                    if more {
                         me.wide.push(raw.id.clone());
                     }
                     let t = talk::talk(&raw, &viewer, &me.rules, &d);
                     me.talks.retain(|o| o.id != t.id);
                     me.talks.push(t);
-                    me.store.apply_detail(&raw.id, d, now);
+                    let unseen = digest::unseen(&raw);
+                    me.store.apply_part(&raw.id, d, now, unseen, more);
                 });
                 self.batch = (self.batch + 1).min(DETAIL_MAX);
                 Ok(())
@@ -614,6 +631,7 @@ pub mod tests {
         remaining: u32,
         renewed: u32,
         clock: Ts,
+        wide_error: Option<fn() -> FetchError>,
     }
 
     fn ts(t: Ts) -> String {
@@ -662,6 +680,11 @@ pub mod tests {
                 .values()
                 .map(|p| &p.0)
                 .filter(|l| l["state"] == want)
+                // The search asks for those of today.
+                .filter(|l| {
+                    let at = l["mergedAt"].as_str().and_then(crate::text::parse_ts);
+                    at.is_none_or(|at| at >= day_start(T0))
+                })
                 .collect();
             let nodes: Vec<&Value> = all.iter().skip(skip).take(first).copied().collect();
             let end = skip + nodes.len();
@@ -730,6 +753,9 @@ pub mod tests {
                     if ids.iter().any(|n| self.poison.contains(n)) {
                         return Err(FetchError::Server(502));
                     }
+                    if let Some(e) = self.wide_error.filter(|_| threads == THREADS_WIDE) {
+                        return Err(e());
+                    }
                     json!({"nodes": nodes(&|p| {
                         let mut d = p.1.clone();
                         let t = d["reviewThreads"]["nodes"].as_array_mut().unwrap();
@@ -762,6 +788,7 @@ pub mod tests {
             endless: false,
             remaining: 5_000,
             clock: T0,
+            wide_error: None,
             ..Fake::default()
         };
         (1..=n).for_each(|i| f.add(i));
@@ -865,6 +892,153 @@ pub mod tests {
             assert!(spent <= most, "{n} open: {spent} points");
             // A list covers the open ones too, so it takes the place of a watch.
             assert!(probes + lists >= 715, "{probes} {lists}");
+        }
+    }
+
+    /// Merged at `at` with a follow-up, after it was open on the board.
+    fn merged_with_followup(e: &mut Engine<&mut Fake>, n: u32, at: Ts) {
+        let l = e.net.light(n);
+        l["state"] = json!("MERGED");
+        l["mergedAt"] = json!(ts(at));
+        e.net.detail(n)["reviews"] = json!({"nodes": [{"state": "APPROVED", "commit": null,
+            "body": "A separate PR is fine", "url": "https://github.com/x", "author": null,
+            "submittedAt": ts(T0 - 9_000)}]});
+    }
+
+    /// Older ones are only here for their follow-ups, and cost less than when
+    /// they were looked at every ten minutes.
+    #[test]
+    fn merged_ones_with_followups_cost_little() {
+        let mut spent = Vec::new();
+        for (n, most) in [(0, 1_010), (30, 1_030), (100, 1_060)] {
+            let mut f = fake(60 + n);
+            let mut e = engine(&mut f);
+            settle(&mut e, T0);
+            for i in 61..61 + n {
+                merged_with_followup(&mut e, i, T0 - 3 * 86_400);
+            }
+            settle(&mut e, T0 + 5);
+            assert_eq!(e.board().prs.len(), 60 + n as usize);
+            let before = e.net.spent;
+            let mut t = T0 + 6;
+            while t < T0 + 3_720 {
+                t = settle(&mut e, t).max(t + 1);
+            }
+            spent.push(e.net.spent - before);
+            assert!(spent.last().unwrap() <= &most, "{n}: {spent:?}");
+        }
+        println!(
+            "60 open, and 0, 30, and 100 merged with follow-ups: {spent:?} points in 62 minutes"
+        );
+    }
+
+    #[test]
+    fn one_merged_earlier_is_read_again_after_an_hour() {
+        for (merged, after) in [
+            (day_start(T0 + 5) - 1, REVIEW_MERGED_SECS),
+            (day_start(T0 + 5), REVIEW_QUIET_SECS),
+        ] {
+            let mut f = fake(1);
+            let mut e = engine(&mut f);
+            settle(&mut e, T0);
+            merged_with_followup(&mut e, 1, merged);
+            settle(&mut e, T0 + 5);
+            let before = e.net.count("Detail");
+            // A second look needs a list, which comes every 30 seconds.
+            settle(&mut e, T0 + 5 + after - 1);
+            assert_eq!(e.net.count("Detail"), before, "{after}");
+            settle(&mut e, T0 + 5 + after + 30);
+            assert_eq!(e.net.count("Detail"), before + 1, "{after}");
+        }
+    }
+
+    /// Those of the last two weeks are read again every hour, and older ones
+    /// once a day.
+    #[test]
+    fn old_ones_that_nobody_did_cost_next_to_nothing() {
+        let mut f = fake(260);
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        for i in 61..261 {
+            merged_with_followup(&mut e, i, T0 - 3 * 86_400);
+        }
+        settle(&mut e, T0 + 5);
+        for p in &mut e.store.board.prs {
+            p.merged_at = p.merged_at.map(|_| T0 - 60 * 86_400);
+        }
+        settle(&mut e, T0 + 35);
+        let kept = |e: &Engine<&mut Fake>| {
+            let prs = e.board().prs.iter();
+            prs.filter(|p| p.state == PrState::Merged).count()
+        };
+        assert_eq!(kept(&e), 200);
+        let before = e.net.spent;
+        let mut t = T0 + 36;
+        while t < T0 + 3_636 {
+            t = settle(&mut e, t).max(t + 1);
+        }
+        let spent = e.net.spent - before;
+        println!("60 open, and 200 merged long ago with follow-ups: {spent} points an hour");
+        assert!(spent <= 970, "{spent}");
+        settle(&mut e, T0 + 86_500);
+        assert_eq!(kept(&e), 200);
+    }
+
+    /// The second and wider look must not come too late.
+    #[test]
+    fn a_followup_in_an_old_thread_survives_the_day() {
+        for count in [THREADS_PER_PR, THREADS_PER_PR + 1] {
+            let mut f = fake(1);
+            f.thread(1, count);
+            let mut e = engine(&mut f);
+            settle(&mut e, T0);
+            merged_with_followup(&mut e, 1, T0 - 86_400);
+            let d = e.net.detail(1);
+            d["reviews"] = json!({"nodes": []});
+            let last = &mut d["reviewThreads"]["nodes"][count - 1]["comments"]["nodes"][0];
+            last["body"] = json!("This can go to a separate PR");
+            last["url"] = json!("https://github.com/x#discussion_r1");
+            settle(&mut e, T0 + 5);
+            assert_eq!(e.board().prs.len(), 1, "{count}");
+            assert_eq!(crate::later::all(&e.board().prs[0]).len(), 1, "{count}");
+            let detail = |e: &Engine<&mut Fake>| e.net.count("Detail");
+            let before = detail(&e);
+            settle(&mut e, T0 + 65);
+            assert_eq!(detail(&e), before, "nothing is asked for again");
+        }
+    }
+
+    /// The wider look fails for a while. The rest of the board goes on, and the
+    /// follow-up is still found later.
+    #[test]
+    fn a_wide_look_that_fails_is_tried_again() {
+        for error in [
+            || FetchError::Network("slow".into()),
+            || FetchError::Server(502),
+        ] {
+            let mut f = fake(1);
+            f.thread(1, THREADS_PER_PR + 1);
+            let mut e = engine(&mut f);
+            settle(&mut e, T0);
+            merged_with_followup(&mut e, 1, T0 - 86_400);
+            let d = e.net.detail(1);
+            d["reviews"] = json!({"nodes": []});
+            let last = &mut d["reviewThreads"]["nodes"][THREADS_PER_PR]["comments"]["nodes"][0];
+            last["body"] = json!("This can go to a separate PR");
+            e.net.wide_error = Some(error);
+            let before = (e.net.count("List"), e.net.count("Detail"));
+            let mut t = T0 + 5;
+            while t < T0 + 600 {
+                t = settle(&mut e, t).max(t + 1);
+            }
+            let spent = (e.net.count("List"), e.net.count("Detail"));
+            assert!(spent.0 - before.0 >= 15, "{spent:?} {before:?}");
+            assert!(spent.1 - before.1 <= 4, "{spent:?} {before:?}");
+            assert_eq!(e.board().prs.len(), 1);
+            e.net.wide_error = None;
+            settle(&mut e, T0 + 2 * HOUR);
+            settle(&mut e, T0 + 2 * HOUR + 40);
+            assert_eq!(crate::later::all(&e.board().prs[0]).len(), 1);
         }
     }
 

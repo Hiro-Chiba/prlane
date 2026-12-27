@@ -79,6 +79,7 @@ pub const LABELS: Labels = Labels {
     on_hold: "보류",
     on_hold_for: |why| format!("보류: {why}"),
     followups: |n| format!("후속 작업 {n}개"),
+    followups_in_pr: |n| format!("후속 작업 {n}개(PR 있음)"),
 
     short: Short {
         ci_failed: "CI 실패",
@@ -100,6 +101,7 @@ pub const LABELS: Labels = Labels {
         no_review_needed: "CI 통과",
         no_review_no_ci: "CI 없음",
         followups: |n| format!("후속 {n}"),
+        has_pr: "PR 있음",
     },
 
     sample: Sample {
@@ -146,6 +148,7 @@ pub const LABELS: Labels = Labels {
         ("n N", "다음 또는 이전 댓글(o로 열기)"),
         ("p", "보류 또는 보류 풀기"),
         ("d", "후속 작업 완료 표시 또는 다시 열기"),
+        ("f", "모든 후속 작업"),
         ("a", "내 조직의 리포지토리만 또는 전체"),
         ("x", "이 리포지토리 제외"),
         ("u", "마지막 제외 실행 취소"),
@@ -184,6 +187,18 @@ pub const LABELS: Labels = Labels {
     detail_done: ("d", "후속 작업 완료 표시"),
     detail_undo: ("d", "후속 작업 다시 열기"),
 
+    followups_empty: "후속 작업이 없습니다",
+    followups_footer: &[
+        ("jk", "선택"),
+        ("d", "완료 또는 다시 열기"),
+        ("o", "열기"),
+        ("enter", "상세"),
+        ("esc", "닫기"),
+    ],
+    followup_open: "할 일",
+    followup_in: |pr| format!("{pr}에서 처리 중"),
+    followup_maybe: |prs| format!("{prs}에서 처리했을 수 있음"),
+
     repos_title: "제외할 리포지토리",
     repos_empty: "아직 리포지토리가 없습니다",
     repos_footer: &[("jk", "이동"), ("space", "제외 또는 포함"), ("esc", "닫기")],
@@ -198,6 +213,8 @@ pub const LABELS: Labels = Labels {
     followup_done: |pr| format!("{pr}의 후속 작업을 완료로 표시했습니다"),
     followup_undone: |pr| format!("{pr}의 후속 작업을 다시 열었습니다"),
     no_followups: "이 PR에는 후속 작업이 없습니다",
+    one_followup_done: |pr| format!("{pr}의 후속 작업 1개를 완료로 표시했습니다"),
+    one_followup_undone: |pr| format!("{pr}의 후속 작업 1개를 다시 열었습니다"),
     done: "완료",
     cannot_open: |url| format!("브라우저를 열 수 없습니다: {url}"),
     cannot_save: |why| format!("저장할 수 없습니다: {why}"),
@@ -250,6 +267,19 @@ pub const LABELS: Labels = Labels {
     cli_status_branch: "브랜치로 PR 찾기",
     cli_status_max_age: "데이터가 이 초 수보다 오래되면 종료 코드 3으로 끝냄",
     cli_status_refresh: "먼저 GitHub에서 가져오기",
+    cli_followups: "리뷰어가 다른 PR로 미룬 작업 목록 출력(GitHub에 연결하지 않음)",
+    cli_followups_after: "\
+예:
+  prlane followups                      남은 작업을 오래된 순으로 표시
+  prlane followups --json web-app#142   PR 하나의 작업을 댓글 전체와 함께 출력
+  prlane followups done 3f0c2a91be      하나를 완료로 표시
+설명에 해당 댓글의 링크가 있는 PR은 그 작업을 처리하는 것으로 봅니다.
+그 PR이 병합되면 완료됩니다. 종료 코드는 status와 같습니다.",
+    cli_followups_target: "후속 작업의 ID 또는 status와 같은 형식의 PR",
+    cli_followups_all: "완료된 것도 표시",
+    cli_followups_done: "완료로 표시",
+    cli_followups_reopen: "다시 열기",
+    cli_followups_id: "후속 작업의 ID",
     cli_config: "설정 표시 또는 변경",
     cli_config_exclude: "보드에서 리포지토리 제외",
     cli_config_include: "제외한 리포지토리 다시 포함",

@@ -13,6 +13,139 @@ pub const MIN_WATCH_SECS: u32 = 5;
 pub const MIN_LIST_SECS: u32 = 15;
 const MAX_SECS: u32 = 3_600;
 
+/// Blanks, hyphens, and capitals do not matter. What takes them back, such as
+/// "not in", is in `later.rs`.
+const FOLLOWUP_PHRASES: [&str; 117] = [
+    "別PR",
+    "別のPR",
+    "別プルリク",
+    "別のプルリク",
+    "別pull request",
+    "別途PR",
+    "後続PR",
+    "後続のPR",
+    "次のPR",
+    "次回のPR",
+    "次回PR",
+    "今後のPR",
+    "フォローアップPR",
+    "このPRでなくて",
+    "このPRじゃなくて",
+    "このPRではなくて",
+    "PRのスコープ外",
+    "PRの範囲外",
+    "PRの対象外",
+    "別issue",
+    "別のissue",
+    "別イシュー",
+    "別のイシュー",
+    "別チケット",
+    "別ブランチ",
+    "別タスク",
+    "別対応",
+    "別途対応",
+    "別途修正",
+    "別でPR",
+    "今回のPRじゃなくて",
+    "今回のPRでなくて",
+    "別で対応",
+    "後日対応",
+    "後日修正",
+    "フォローアップで",
+    "issue切",
+    "issueを切",
+    "後で対応",
+    "後で修正",
+    "あとで対応",
+    "あとで修正",
+    "後ほど対応",
+    "のちほど対応",
+    "PRでは対応不要",
+    "PRでは対応しなくて",
+    "後で直",
+    "あとで直",
+    "後で大丈夫",
+    "あとで大丈夫",
+    "後でも大丈夫",
+    "あとでも大丈夫",
+    "後日で",
+    "issueを立て",
+    "issueに切り出",
+    "issue化",
+    "起票",
+    "チケット切",
+    "チケット作",
+    "チケットを作",
+    "チケットを切",
+    "separate PR",
+    "another PR",
+    "different PR",
+    "follow-up PR",
+    "future PR",
+    "later PR",
+    "next PR",
+    "subsequent PR",
+    "separate pull request",
+    "another pull request",
+    "different pull request",
+    "follow-up pull request",
+    "future pull request",
+    "next pull request",
+    "separate issue",
+    "follow-up issue",
+    "in a follow-up",
+    "as a follow-up",
+    "for a follow-up",
+    "be a follow-up",
+    "follow-up:",
+    "follow-ups:",
+    "a follow-up is",
+    "follow-up is fine",
+    "to a follow-up",
+    "be follow-up",
+    "not for this PR",
+    "a new PR",
+    "a new pull request",
+    "its own PR",
+    "their own PR",
+    "own pull request",
+    "done later",
+    "fixed later",
+    "handled later",
+    "addressed later",
+    "changed later",
+    "do this later",
+    "do it later",
+    "later pull request",
+    "with a follow-up",
+    "some follow-up",
+    "follow-up ticket",
+    "open an issue",
+    "raise an issue",
+    "in an issue",
+    "open a ticket",
+    "file an issue",
+    "create an issue",
+    "creating an issue",
+    "file a ticket",
+    "create a ticket",
+    "out of scope for this PR",
+    "out of scope of this PR",
+    "outside the scope of this PR",
+    "outside of this PR",
+];
+/// What was saved with the other settings up to 0.1.5. Nobody chose it, so it
+/// must not keep the newer ones away.
+const FOLLOWUP_PHRASES_0_1_5: [&str; 7] = [
+    "別PR",
+    "別のPR",
+    "別プルリク",
+    "別のプルリク",
+    "separate PR",
+    "follow-up PR",
+    "followup PR",
+];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -89,15 +222,7 @@ impl Default for Config {
             lang: None,
             count_bots: true,
             hold_labels: strings(&["hold", "on hold", "do not merge", "blocked", "保留"]),
-            followup_phrases: strings(&[
-                "別PR",
-                "別のPR",
-                "別プルリク",
-                "別のプルリク",
-                "separate PR",
-                "follow-up PR",
-                "followup PR",
-            ]),
+            followup_phrases: strings(&FOLLOWUP_PHRASES),
         }
     }
 }
@@ -194,10 +319,13 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Config> {
-        let c: Config = serde_json::from_str(text).map_err(|e| ConfigError::Syntax {
+        let mut c: Config = serde_json::from_str(text).map_err(|e| ConfigError::Syntax {
             path: String::new(),
             why: e.to_string(),
         })?;
+        if c.followup_phrases == FOLLOWUP_PHRASES_0_1_5 {
+            c.followup_phrases = strings(&FOLLOWUP_PHRASES);
+        }
         c.validate()?;
         Ok(c)
     }
@@ -343,6 +471,23 @@ mod tests {
                 assert_eq!(c.is_ok(), ok, "{name} {n}");
             }
         }
+    }
+
+    /// Every setting is saved with any change, so most people have the old list
+    /// without having chosen it.
+    #[test]
+    fn a_list_nobody_chose_follows_the_new_one() {
+        let phrases = |v: &[&str]| {
+            let json = serde_json::json!({ "followup_phrases": v }).to_string();
+            Config::parse(&json).unwrap().followup_phrases
+        };
+        assert_eq!(phrases(&FOLLOWUP_PHRASES_0_1_5), FOLLOWUP_PHRASES);
+        assert_eq!(
+            phrases(&FOLLOWUP_PHRASES_0_1_5[1..]),
+            FOLLOWUP_PHRASES_0_1_5[1..]
+        );
+        assert_eq!(phrases(&["later"]), ["later"]);
+        assert!(phrases(&[]).is_empty());
     }
 
     /// Settings are never replaced by defaults because the file broke off.

@@ -97,6 +97,7 @@ pub const LABELS: Labels = Labels {
     on_hold: "на паузе",
     on_hold_for: |why| format!("на паузе: {why}"),
     followups: |n| format!("на потом: {n}"),
+    followups_in_pr: |n| format!("на потом: {n}, есть PR"),
 
     // "59мин" and "260дн" take 5 cells, so 8 are left for each of these.
     short: Short {
@@ -125,6 +126,7 @@ pub const LABELS: Labels = Labels {
         no_review_needed: "успех CI",
         no_review_no_ci: "без CI",
         followups: |n| format!("потом: {n}"),
+        has_pr: "есть PR",
     },
 
     sample: Sample {
@@ -180,6 +182,7 @@ pub const LABELS: Labels = Labels {
             "d",
             "отметить оставленное на потом сделанным или несделанным",
         ),
+        ("f", "все, что оставлено на потом"),
         ("a", "только репозитории ваших организаций или все"),
         ("x", "исключить этот репозиторий"),
         ("u", "отменить последнее исключение"),
@@ -233,6 +236,18 @@ pub const LABELS: Labels = Labels {
     detail_done: ("d", "отметить сделанным"),
     detail_undo: ("d", "отметить несделанным"),
 
+    followups_empty: "Ничего не оставлено на потом",
+    followups_footer: &[
+        ("jk", "выбор"),
+        ("d", "сделано или нет"),
+        ("o", "открыть"),
+        ("enter", "инфо"),
+        ("esc", "закрыть"),
+    ],
+    followup_open: "не сделано",
+    followup_in: |pr| format!("в {pr}"),
+    followup_maybe: |prs| format!("возможно, в {prs}"),
+
     repos_title: "Какие репозитории исключить",
     repos_empty: "Репозиториев пока нет",
     repos_footer: &[
@@ -251,6 +266,8 @@ pub const LABELS: Labels = Labels {
     followup_done: |pr| format!("Оставленное на потом сделано: {pr}"),
     followup_undone: |pr| format!("Снова оставлено на потом: {pr}"),
     no_followups: "В этом PR ничего не оставлено на потом",
+    one_followup_done: |pr| format!("Отмечено сделанным: {pr}"),
+    one_followup_undone: |pr| format!("Отмечено несделанным: {pr}"),
     done: "сделано",
     cannot_open: |url| format!("Не удалось открыть браузер: {url}"),
     cannot_save: |why| format!("Не удалось сохранить: {why}"),
@@ -301,6 +318,19 @@ pub const LABELS: Labels = Labels {
     cli_status_branch: "Найти PR по ветке",
     cli_status_max_age: "Завершиться с кодом 3, если данные старше указанного числа секунд",
     cli_status_refresh: "Сначала получить данные с GitHub",
+    cli_followups: "Вывести то, что рецензенты оставили для другого PR, не обращаясь к GitHub",
+    cli_followups_after: "\
+Примеры:
+  prlane followups                      Что осталось, начиная с самого старого
+  prlane followups --json web-app#142   Для одного PR, с полными комментариями
+  prlane followups done 3f0c2a91be      Отметить сделанным
+Если в описании PR есть ссылка на комментарий, работа делается в этом PR,
+а после его слияния она сделана. Коды завершения те же, что у status.",
+    cli_followups_target: "Идентификатор или PR, как для status",
+    cli_followups_all: "Вывести и то, что сделано",
+    cli_followups_done: "Отметить сделанным",
+    cli_followups_reopen: "Отметить несделанным",
+    cli_followups_id: "Идентификатор",
     cli_config: "Показать или изменить настройки",
     cli_config_exclude: "Исключить репозиторий: не показывать его на доске",
     cli_config_include: "Вернуть исключенный репозиторий на доску",

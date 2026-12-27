@@ -193,6 +193,12 @@ fn is_note(line: &str) -> bool {
     })
 }
 
+/// What people see of a text, without the line of a coding agent.
+pub fn readable(s: &str) -> String {
+    let s = clean_lines(&visible(s)).replace(HIDDEN, "");
+    unsigned(&s).to_owned()
+}
+
 fn text(s: &str) -> Text {
     let s = clean_lines(&visible(s));
     let (text, cut) = cut(unsigned(&s).to_owned(), MAX_TEXT);
