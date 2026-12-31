@@ -230,9 +230,8 @@ impl<T: Transport> Engine<T> {
     }
 
     fn leave_out(&mut self) {
-        let scope = &self.scope;
         let before = self.store.board.prs.len();
-        self.store.board.prs.retain(|p| scope.includes(&p.repo));
+        self.store.limit(&self.scope);
         self.dirty |= before != self.store.board.prs.len();
     }
 
@@ -398,6 +397,7 @@ impl<T: Transport> Engine<T> {
         self.account(r.data.rate_limit.as_ref(), true);
         let me = r.data.viewer;
         self.store.set_viewer(&me.login);
+        self.store.limit(&self.scope);
         let mut names: Vec<String> = me
             .organizations
             .nodes
@@ -448,6 +448,7 @@ impl<T: Transport> Engine<T> {
         let d = r.data;
         self.account(d.rate_limit.as_ref(), true);
         self.store.set_viewer(&d.viewer.login);
+        self.store.limit(&self.scope);
         self.store.board.month_merged = d.month.issue_count;
         self.store.board.month_merged_organizations = d.ours.map(|c| c.issue_count);
         self.store.board.month_start = month;
@@ -488,7 +489,7 @@ impl<T: Transport> Engine<T> {
         for (id, node) in ids.iter().zip(nodes) {
             match node {
                 Some(n) => apply(self, n),
-                None => self.store.remove(id),
+                None => self.store.hidden(id, self.last_now),
             }
         }
     }
@@ -1284,6 +1285,134 @@ pub mod tests {
         settle(&mut e, T0 + 61);
         assert!(e.pulse.error.is_none());
         assert_eq!(f.renewed, 1);
+    }
+
+    /// Two that were merged some days ago, so no list has them. One has a
+    /// follow-up that is still open, the other one that is done.
+    fn with_homework(e: &mut Engine<&mut Fake>) {
+        settle(e, T0);
+        for n in [1, 2] {
+            merged_with_followup(e, n, T0 - 3 * 86_400);
+        }
+        e.net.detail(2)["reviews"]["nodes"][0]["url"] = json!("https://github.com/y");
+        settle(e, T0 + 5);
+        let done = e.board().prs.iter().find(|p| p.number == 2).unwrap();
+        let mark = crate::files::Mark {
+            pr: done.id.clone(),
+            done: true,
+            but: None,
+            at: T0,
+        };
+        let id = crate::later::all(done)[0].id.clone();
+        let mut local = Local::default();
+        local.followups.insert(id, mark);
+        e.set_local(local);
+    }
+
+    fn numbers(e: &Engine<&mut Fake>) -> Vec<u32> {
+        let mut all: Vec<u32> = e.board().prs.iter().map(|p| p.number).collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// No list of GitHub brings them back, so what is left to do must not be
+    /// lost with them.
+    #[test]
+    fn followups_come_back_with_their_repository() {
+        let mut f = fake(3);
+        let mut e = engine(&mut f);
+        with_homework(&mut e);
+        let mut c = Config::default();
+        c.exclude("example/web");
+        e.reconfigure(&c);
+        settle(&mut e, T0 + 40);
+        assert!(e.board().prs.is_empty());
+        assert_eq!(
+            e.board().aside.len(),
+            2,
+            "the open one and what is left to do"
+        );
+        // Also when prlane is started again in between.
+        let json = serde_json::to_string(e.board()).unwrap();
+        let saved = (serde_json::from_str(&json).unwrap(), Pulse::default());
+        let mut f = fake(3);
+        let mut e = Engine::new(&mut f, "github.com", &c, Some(saved));
+        merged_with_followup(&mut e, 1, T0 - 3 * 86_400);
+        merged_with_followup(&mut e, 2, T0 - 3 * 86_400);
+        settle(&mut e, T0 + 80);
+        assert!(e.board().prs.is_empty());
+        e.reconfigure(&Config::default());
+        settle(&mut e, T0 + 120);
+        assert_eq!(numbers(&e), [1, 3]);
+        assert!(e.board().aside.is_empty());
+        // Read again, since a lot may have happened.
+        let pr = e.board().prs.iter().find(|p| p.number == 1).unwrap();
+        assert_eq!((pr.detail_at, crate::later::all(pr).len()), (T0 + 120, 1));
+    }
+
+    /// It was open, and has an approval that nobody here has read.
+    #[test]
+    fn one_merged_while_its_repository_was_excluded_is_read() {
+        let mut f = fake(2);
+        let mut e = engine(&mut f);
+        settle(&mut e, T0);
+        let mut c = Config::default();
+        c.exclude("example/web");
+        e.reconfigure(&c);
+        settle(&mut e, T0 + 5);
+        assert!(e.board().prs.is_empty());
+        merged_with_followup(&mut e, 1, T0 - 2 * 86_400);
+        e.net.light(2)["state"] = json!("CLOSED");
+        e.reconfigure(&Config::default());
+        // The next watch tells what became of them.
+        settle(&mut e, T0 + 60);
+        settle(&mut e, T0 + 65);
+        assert_eq!(numbers(&e), [1]);
+        assert_eq!(crate::later::all(&e.board().prs[0]).len(), 1);
+    }
+
+    #[test]
+    fn followups_come_back_with_their_account_and_host() {
+        let mut f = fake(3);
+        let mut e = engine(&mut f);
+        with_homework(&mut e);
+        let me = e.board().viewer.clone();
+        e.store.set_viewer("work");
+        e.store.limit(&Scope::default());
+        assert!(e.board().prs.is_empty(), "nobody else sees them");
+        let scope = Scope::default();
+        let elsewhere = Store::new("ghe.example.com", Some(e.board().clone()), &scope);
+        assert!(elsewhere.board.prs.is_empty() && elsewhere.board.viewer.is_empty());
+        e.store = Store::new("github.com", Some(elsewhere.board), &scope);
+        assert!(e.board().prs.is_empty(), "nobody knows yet who it is");
+        e.refresh();
+        settle(&mut e, T0 + 60);
+        assert_eq!(e.board().viewer, me);
+        assert_eq!(numbers(&e), [1, 3]);
+    }
+
+    /// Without single sign-on, GitHub shows nothing for a while.
+    #[test]
+    fn followups_stay_while_github_hides_them() {
+        let mut f = fake(3);
+        let mut e = engine(&mut f);
+        with_homework(&mut e);
+        let hidden = [1, 3].map(|n| (n, e.net.prs.remove(&n).unwrap()));
+        settle(&mut e, T0 + 5 + HOUR + 40);
+        // The one that is done stays for two weeks in any case.
+        assert_eq!(numbers(&e), [1, 2]);
+        assert_eq!(crate::later::all(&e.board().prs[0]).len(), 1);
+        // Asked for again after an hour, and not before.
+        let before = e.net.count("Detail");
+        settle(&mut e, T0 + HOUR + 100);
+        assert_eq!(e.net.count("Detail"), before);
+        e.net.prs.extend(hidden);
+        e.net.detail(1)["reviews"]["nodes"][0]["body"] = json!("Another PR for the docs, please");
+        settle(&mut e, T0 + 3 * HOUR);
+        settle(&mut e, T0 + 3 * HOUR + 40);
+        assert_eq!(numbers(&e), [1, 2, 3]);
+        let pr = e.board().prs.iter().find(|p| p.number == 1).unwrap();
+        assert!(crate::later::all(pr)[0].excerpt.contains("docs"));
     }
 
     #[test]

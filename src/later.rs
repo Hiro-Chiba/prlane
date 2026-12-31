@@ -1777,6 +1777,13 @@ pub mod tests {
             "今回のPRでは対応不要ですが、いずれ直したいです",
             "チケット切っておいてください",
             "後ほど対応でお願いします",
+            "Please create an issue for the rest",
+            "Can you create an issue to track it?",
+            "Approved, but we should create an issue for the cache",
+            "起票してもらえますか？",
+            "別途起票をお願いします",
+            "次のPRで直しましょう",
+            "別タスクで対応しましょう",
         ] {
             assert_eq!(texts(body).len(), 1, "{body}");
         }
@@ -1787,6 +1794,17 @@ pub mod tests {
         for body in [
             "",
             "LGTM",
+            // The same words about something else.
+            "This could create an issue when two threads write at the same time.",
+            "Won't this create an issue on Windows?",
+            "Calling it twice may create an issue with the cache.",
+            "This was reported in an issue by a customer.",
+            "The error is handled later, so this is fine.",
+            "Is this handled later in the pipeline?",
+            "The flag gets changed later by the worker.",
+            "エラー時に起票する処理が抜けています",
+            "次のPRを見てください",
+            "別タスクの処理が終わるまで待つ必要があります",
             "別PRにしないでください",
             "別PRにしなくて大丈夫です",
             "別PRではなく、ここでお願いします",

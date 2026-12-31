@@ -220,7 +220,10 @@ impl Paths {
         l.version = FILE_VERSION;
         let known: Vec<String> = self
             .load_board()
-            .map(|b| b.prs.into_iter().map(|p| p.id).collect())
+            .map(|b| {
+                let aside = b.aside.into_iter().map(|a| a.pr);
+                b.prs.into_iter().chain(aside).map(|p| p.id).collect()
+            })
             .unwrap_or_default();
         let keep = |id: &String, at: Ts| known.contains(id) || now - at < KEEP_LOCAL_SECS;
         l.holds.retain(|id, h| keep(id, h.at));
@@ -406,7 +409,13 @@ pub mod tests {
     fn notes_on_followups_leave_with_their_pull_request() {
         let p = temp("marks");
         let l = crate::ui_labels::choose(Some("en"));
-        let (b, _) = crate::demo::board(crate::text::now(), l);
+        let (mut b, _) = crate::demo::board(crate::text::now(), l);
+        let aside = b.prs.pop().unwrap();
+        b.aside = vec![crate::model::Aside {
+            host: String::new(),
+            viewer: String::new(),
+            pr: aside.clone(),
+        }];
         p.save_board(&b).unwrap();
         let mark = |pr: &str| Mark {
             pr: pr.into(),
@@ -416,12 +425,13 @@ pub mod tests {
         };
         p.edit_local(100, |l| {
             l.followups.insert("here".into(), mark(&b.prs[0].id));
+            l.followups.insert("aside".into(), mark(&aside.id));
             l.followups.insert("gone".into(), mark("gone"));
         })
         .unwrap();
         let left = |now| p.edit_local(now, |_| {}).unwrap().followups.len();
-        assert_eq!(left(99 + KEEP_LOCAL_SECS), 2);
-        assert_eq!(left(100 + KEEP_LOCAL_SECS), 1);
+        assert_eq!(left(99 + KEEP_LOCAL_SECS), 3);
+        assert_eq!(left(100 + KEEP_LOCAL_SECS), 2);
         assert!(p.load_local().followups.contains_key("here"));
     }
 

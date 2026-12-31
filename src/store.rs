@@ -5,9 +5,10 @@ use crate::config::Scope;
 use crate::digest;
 use crate::files::Local;
 use crate::later;
-use crate::model::{Board, Check, Detail, FILE_VERSION, Followup, Pr};
+use crate::model::{Aside, Board, Check, Detail, FILE_VERSION, Followup, Pr};
 use crate::query::Light;
 use crate::text::{DAY, Ts, day_start};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 /// How long follow-ups stay once they are done.
@@ -15,6 +16,11 @@ pub const KEEP_FOLLOWUP_SECS: i64 = 14 * DAY;
 /// Merged pull requests that are kept for their follow-ups. The ones merged
 /// first go when there are more.
 pub const MAX_KEPT: usize = 200;
+
+/// Whether something of it is still to be read.
+fn is_unread(p: &Pr) -> bool {
+    !p.in_sync() || p.detail.as_ref().is_some_and(|d| d.unread)
+}
 
 #[derive(Debug)]
 pub struct Store {
@@ -29,11 +35,9 @@ impl Store {
     /// Carries on from the saved board, which shows something at once and saves queries.
     pub fn new(host: &str, previous: Option<Board>, scope: &Scope) -> Store {
         let mut board = previous
-            .filter(|b| b.version == FILE_VERSION && b.host == host)
+            .filter(|b| b.version == FILE_VERSION)
             .unwrap_or_default();
         board.version = FILE_VERSION;
-        board.host = host.to_owned();
-        board.prs.retain(|p| scope.includes(&p.repo));
         for p in &mut board.prs {
             // Read by 0.1.5 or older, which knew less about follow-ups.
             let old = |d: &Detail| d.followups.iter().any(|f| f.id.is_empty());
@@ -41,17 +45,77 @@ impl Store {
                 p.detail_key = 0;
             }
         }
-        Store {
+        let mut s = Store {
             board,
             primed: false,
             local: Local::default(),
+        };
+        if s.board.host != host {
+            s.clear();
+            s.board = Board {
+                version: FILE_VERSION,
+                host: host.to_owned(),
+                aside: std::mem::take(&mut s.board.aside),
+                ..Board::default()
+            };
         }
+        s.limit(scope);
+        s
+    }
+
+    /// Whether a list of GitHub would not bring it back, although something on
+    /// it is left to do.
+    fn is_kept(&self, p: &Pr) -> bool {
+        p.state == PrState::Merged && later::left(p, &self.local).0 > 0
+    }
+
+    fn put_aside(&mut self, pr: Pr) {
+        // An open one may be merged meanwhile, with an approval that nobody
+        // read, and so may one that is merged already.
+        if pr.state == PrState::Open || is_unread(&pr) || self.is_kept(&pr) {
+            self.board.aside.push(Aside {
+                host: self.board.host.clone(),
+                viewer: self.board.viewer.clone(),
+                pr,
+            });
+        }
+    }
+
+    fn clear(&mut self) {
+        for p in std::mem::take(&mut self.board.prs) {
+            self.put_aside(p);
+        }
+    }
+
+    /// Only these repositories from now on. Brings back what was put aside.
+    pub fn limit(&mut self, scope: &Scope) {
+        let all = std::mem::take(&mut self.board.prs);
+        let (stay, go) = all.into_iter().partition(|p| scope.includes(&p.repo));
+        self.board.prs = stay;
+        for p in go {
+            self.put_aside(p);
+        }
+        let b = &mut self.board;
+        let (back, mut aside): (Vec<Aside>, _) = std::mem::take(&mut b.aside)
+            .into_iter()
+            .partition(|a| a.host == b.host && a.viewer == b.viewer && scope.includes(&a.pr.repo));
+        for mut p in back.into_iter().map(|a| a.pr) {
+            if !b.prs.iter().any(|o| o.id == p.id) {
+                // A lot may have happened since.
+                p.detail_at = 0;
+                b.prs.push(p);
+            }
+        }
+        // Open ones come first.
+        aside.sort_by_key(|a| Reverse(a.pr.merged_at.unwrap_or(Ts::MAX)));
+        aside.truncate(MAX_KEPT);
+        b.aside = aside;
     }
 
     /// Another account must not see the previous one's board.
     pub fn set_viewer(&mut self, login: &str) {
         if self.board.viewer != login {
-            self.board.prs.clear();
+            self.clear();
             self.board.organizations = None;
             self.board.month_merged_organizations = None;
             self.board.viewer = login.to_owned();
@@ -74,8 +138,20 @@ impl Store {
         self.board.prs.iter_mut().find(|p| p.id == id)
     }
 
-    pub fn remove(&mut self, id: &str) {
-        self.board.prs.retain(|p| p.id != id);
+    /// GitHub does not show it any more. That may be for a while, such as
+    /// without single sign-on, so a merged one stays while something on it is
+    /// left to do. It is looked at again as if it had been read.
+    pub fn hidden(&mut self, id: &str, now: Ts) {
+        let Some(at) = self.board.prs.iter().position(|p| p.id == id) else {
+            return;
+        };
+        if self.is_kept(&self.board.prs[at]) {
+            let p = &mut self.board.prs[at];
+            p.detail_key = p.light_key;
+            p.detail_at = now;
+        } else {
+            self.board.prs.remove(at);
+        }
     }
 
     pub fn apply_light(&mut self, l: Light) {
@@ -220,8 +296,7 @@ impl Store {
                 let leaves_at = later::leaves_at(p, &self.local, KEEP_FOLLOWUP_SECS);
                 // The approval may have come after the last look, so one merged
                 // while prlane was closed is read once more before it goes.
-                let unread = !p.in_sync() || p.detail.as_ref().is_some_and(|d| d.unread);
-                let unread = unread && at >= now - KEEP_FOLLOWUP_SECS;
+                let unread = is_unread(p) && at >= now - KEEP_FOLLOWUP_SECS;
                 at >= today || unread || homework && leaves_at.is_none_or(|at| at >= now)
             }
         });
@@ -538,6 +613,34 @@ pub mod tests {
                 assert!(s.get("PR_5000").is_some());
                 assert!(s.get(&format!("PR_{n}")).is_none());
             }
+        }
+    }
+
+    /// As many as are kept, and one more.
+    #[test]
+    fn those_put_aside_are_limited_too() {
+        for n in [MAX_KEPT, MAX_KEPT + 1] {
+            let mut s = store();
+            for i in 1..=n as u32 {
+                let at = crate::text::iso(1_700_000_000 + i64::from(i));
+                let merged = |v: &mut serde_json::Value| {
+                    v["state"] = json!("MERGED");
+                    v["mergedAt"] = json!(at);
+                };
+                let homework = Detail {
+                    followups: vec![later::tests::followup("a")],
+                    ..Detail::default()
+                };
+                load(&mut s, light(i, merged), homework);
+            }
+            let none = Scope {
+                exclude: vec!["example/web".into()],
+                ..Scope::default()
+            };
+            s.limit(&none);
+            assert_eq!((s.board.prs.len(), s.board.aside.len()), (0, MAX_KEPT));
+            let first = s.board.aside.iter().map(|a| a.pr.number).min();
+            assert_eq!(first, Some((n - MAX_KEPT + 1) as u32));
         }
     }
 

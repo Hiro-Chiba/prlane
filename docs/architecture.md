@@ -47,7 +47,7 @@ Some choices behind this:
 - **A short "unknown" does not move a card.** Every merge makes GitHub work out mergeability again. For the same commit, the last answer stays until the new one arrives, and `status` says that it is being checked.
 - **New commits after an approval** keep the card where GitHub's decision puts it, with a note.
 - **Unknown values** from GitHub count as unfinished or not approved, never as ready.
-- **Follow-ups** are found by searching for phrases, because GitHub has no such concept. The wording is shown so that a person can judge. One shown too often costs a key, one that is missed is forgotten, so in doubt it is listed and stays open. Only a link to the comment itself, or my own answer in its thread, connects it to another pull request. What is not done keeps its merged pull request on the board, up to 200 of them.
+- **Follow-ups** are found by searching for phrases, because GitHub has no such concept. The wording is shown so that a person can judge. One shown too often costs a key, one that is missed is forgotten, so in doubt it is listed and stays open. Only a link to the comment itself, or my own answer in its thread, connects it to another pull request. What is not done keeps its merged pull request on the board, up to 200 of them. No list of GitHub would bring one back, so when its repository is excluded or the account changes, it is put aside in `board.json` and not shown, and one that GitHub hides stays as it was read last.
 
 ## Fetching
 

@@ -189,6 +189,14 @@ impl Pr {
     }
 }
 
+/// A pull request that waits until its repository or account is back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Aside {
+    pub host: String,
+    pub viewer: String,
+    pub pr: Pr,
+}
+
 /// One state of the board. Saved only when something in it changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Board {
@@ -204,6 +212,10 @@ pub struct Board {
     pub month_merged_organizations: Option<u32>,
     pub month_start: Ts,
     pub prs: Vec<Pr>,
+    /// Those that nobody may see right now. A list of GitHub would not bring
+    /// back the ones that are merged by then, nor what is left to do on them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside: Vec<Aside>,
     /// Pull requests not shown yet because their details are missing.
     pub loading: usize,
 }
