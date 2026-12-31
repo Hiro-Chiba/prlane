@@ -1235,7 +1235,8 @@ pub fn check(ask: &Ask) -> Result<Report, Problem> {
         })
         .map(|((_, (base, tip)), _)| (base.as_str(), tip.as_str()))
         .collect();
-    let merged = merged_before(&g, &doubtful)?;
+    // Without an answer they stay conflicts.
+    let merged = merged_before(&g, &doubtful).unwrap_or_default();
     let mut found: Vec<Found> = Vec::new();
     for ((item, base), merge) in items.into_iter().zip(base_of).zip(alone) {
         let why = match merge {
