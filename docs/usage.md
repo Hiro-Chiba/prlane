@@ -104,15 +104,15 @@ Not compared:
 
 The local git tries each merge without touching your files, the index, or any branch, and without asking GitHub. What it has to write goes to a folder of prlane that is deleted at the end, or by the next check when this one was stopped. It needs git 2.39 or newer. The board looks at the repository it was started in.
 
-- **What is compared.** Your local branches, and your open pull requests from the board when their commits are here. A pull request with another base is compared with that one, and only with others that go there. Two are said to conflict when either order of merging them does. Branches that are merged, were deleted on GitHub, or have no pull request and no commit for 30 days are left out, and so are those beyond the newest 50. The end of the output names them.
+- **What is compared.** Your local branches, and your open pull requests from the board when their commits are here. When a pull request has commits that your local branch lacks, they count as well, and when those are not here, it is listed as not on this machine. A pull request with another base is compared with that one, and only with others that go there. Two are said to conflict when either order of merging them does. Branches that are merged (squashed or rebased ones too, except those you name), were deleted on GitHub, or have no pull request and no commit for 30 days are left out, and so are those beyond the newest 50. The end of the output names them.
 - **What it cannot see.** Changes without a commit, and what was not fetched yet. Run `git fetch` first when the base is old. A merge can also be free of conflicts and still break something. The merges are ordinary ones, so when a branch is squashed, one that was built on it can conflict all the same. A program of your own that merges certain files (`merge.*.driver`) is not started. The usual merge takes its place.
 - **How old the base is.** "fetched 2h ago" is when this machine got the commit it compares with. Without it, prlane does not know.
-- **`--others`** asks GitHub for the open pull requests of `origin`, of `upstream`, and of one more remote at most, 1 point for every 100 and at least 1 for each. It reads the 300 that changed last, and the second line says how many came from where, with a `+` when there are more. Those whose commits are not here are listed as not on this machine. `git fetch` brings the ones that are branches of the same repository.
+- **`--others`** asks GitHub for the open pull requests of `origin`, of `upstream`, and of one more remote at most, 1 point for every 100 and at least 1 for each. It reads the 300 that changed last, and the second line says how many came from where, with a `+` when there are more. A local branch that is only a copy of one of them is not compared a second time. Those whose commits are not here are listed as not on this machine. `git fetch` brings the ones that are branches of the same repository.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | No conflicts |
-| 1 | It could not be checked, also when that is only a branch you named, or when nothing could be compared |
+| 1 | It could not be checked, also when that is only a branch you named, when nothing could be compared, or with `--others` nothing of other people |
 | 2 | Bad arguments |
 | 5 | A name is not known here |
 | 6 | There are conflicts |

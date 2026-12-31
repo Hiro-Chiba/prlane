@@ -478,6 +478,26 @@ mod tests {
         assert_eq!(answer(&ask, false, None, en()).code, EXIT_FAILED);
         r.branch("a", "main", |r| r.write("base.txt", "a\n"));
         assert_eq!(answer(&ask, false, None, en()).code, 0);
+        // None of other people was, and then one of two.
+        let theirs = |number, head: String| Pull {
+            repo: "example/web".into(),
+            number,
+            branch: format!("their-{number}"),
+            base: "main".into(),
+            head,
+            author: "aki".into(),
+            ..Pull::default()
+        };
+        r.git(&["remote", "add", "origin", "https://github.com/example/web"]);
+        ask.others = vec![theirs(8, "0".repeat(40))];
+        let a = answer(&ask, false, None, en());
+        assert_eq!(a.code, EXIT_FAILED);
+        assert!(!a.out.contains(en().conflicts_none), "{}", a.out);
+        ask.others.push(theirs(9, r.git(&["rev-parse", "a"])));
+        let a = answer(&ask, false, None, en());
+        assert_eq!(a.code, 0);
+        assert!(a.out.contains("their-8"), "{}", a.out);
+        ask.others.clear();
         ask.only = vec!["alone".into()];
         let a = answer(&ask, false, None, en());
         assert_eq!(a.code, EXIT_FAILED);

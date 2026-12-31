@@ -98,6 +98,8 @@ Files are written next to the target and renamed, so nobody reads half a file, a
 - **Each branch is first merged into its base,** and then the other one into that, in both orders. That is what happens to two pull requests, and one order alone can miss a conflict when the base took over a change of a branch.
 - **A conflict with the base is told once.** It would come back in every pair with that branch. Whether the two also conflict with each other shows when the changes of both are put on the same start, without what the base got since.
 - **Few merges are tried.** Two branches cannot conflict when their commits touch no common path, no folder that is a file on the other side, and no folder that was moved. Every commit counts, because a change that was taken back can conflict too. Only the rest go to git, all in one process.
+- **A squashed branch counts as merged,** though no commit says so. When a branch conflicts with its base, prlane looks at up to 20 commits of the base that changed the same files since the branch began, and whether merging the branch there gives just what the base had. That needs no answer from GitHub.
+- **A pull request is what GitHub has of it.** Where the local branch is behind, the commit of the pull request is taken. Where it is ahead or was rebased, the local one is, because it is what gets pushed next.
 - **What is left out is named,** so that "no conflicts" is never said about something nobody looked at. The same goes for a repository that GitHub does not show, which is an error.
 - **The rules of the base** for merging certain files (`.gitattributes`) apply. Before git 2.43 they are copied to an empty folder that stands for the work tree, because git reads them only from there.
 

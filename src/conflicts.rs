@@ -6,6 +6,7 @@
 use crate::model::Board;
 use crate::text::{DAY, Ts, clean};
 use serde::Serialize;
+use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -19,6 +20,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const OLD_SECS: i64 = 30 * DAY;
 /// The newest ones. 50 make 1,225 pairs.
 const MAX_BRANCHES: usize = 50;
+/// Places on the way of the base where a branch may have been merged.
+const MAX_PLACES: usize = 20;
 const FOLDER: &str = "merges-";
 const LOCK: &str = "lock";
 /// The first with `merge-tree --stdin`.
@@ -157,7 +160,7 @@ pub struct Clash {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Why {
-    /// Nothing in it that the base does not have.
+    /// The base has all of it, or had before it changed further.
     Merged,
     /// Its branch on the remote was deleted.
     Gone,
@@ -196,10 +199,15 @@ pub struct Report {
 
 impl Report {
     /// Whether one that was asked for could not be looked at, or nothing could.
+    /// The same goes for those of other people.
     pub fn is_partial(&self) -> bool {
         let mut left = self.left_out.iter();
         let nothing = self.branches.is_empty();
-        left.any(|l| (l.named || nothing) && matches!(l.why, Why::NotFetched | Why::CannotCompare))
+        let nobody = self.branches.iter().all(|s| s.author.is_none());
+        left.any(|l| {
+            (l.named || nothing || nobody && l.side.author.is_some())
+                && matches!(l.why, Why::NotFetched | Why::CannotCompare)
+        })
     }
 }
 
@@ -517,8 +525,30 @@ impl Git {
         Ok(Some(id).filter(|id| r.ok && !id.is_empty()))
     }
 
+    /// The commit that GitHub names, if it is here. A name from there never
+    /// reaches git, only the number of a commit.
+    fn commit_of(&self, p: &Pull) -> Result<Option<String>, Problem> {
+        if p.head.is_empty() || !p.head.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        self.commit(&p.head)
+    }
+
+    /// Whether `new` has everything that `old` has.
+    fn contains(&self, new: &str, old: &str) -> Result<bool, Problem> {
+        Ok(self.git(&["merge-base", "--is-ancestor", old, new])?.ok)
+    }
+
     fn tree(&self, commit: &str) -> Result<String, Problem> {
         self.setting(&["rev-parse", &format!("{commit}^{{tree}}")])
+    }
+
+    /// The same for many, with one process.
+    fn trees(&self, commits: &[&str]) -> Result<Vec<String>, Problem> {
+        let lines: Vec<String> = commits.iter().map(|c| format!("{c}^{{tree}}")).collect();
+        let r = self.feed(&["cat-file", "--batch-check=%(objectname)"], &lines)?;
+        let out = String::from_utf8_lossy(&r.out);
+        Ok(out.lines().map(str::to_owned).collect())
     }
 
     /// Makes commits of its own from a tree and parents, all with one process.
@@ -678,21 +708,25 @@ impl Git {
 }
 
 impl History {
-    /// Every file that a commit on the way to this one changed, also when a
-    /// later one took it back.
-    fn touched(&self, tip: &str) -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        let mut seen = HashSet::new();
+    /// This commit and all before it, as far as they are known.
+    fn until<'a>(&'a self, tip: &'a str) -> HashSet<&'a str> {
+        let mut out = HashSet::new();
         let mut next = vec![tip];
         while let Some(id) = next.pop() {
-            if let Some((parents, files)) = self.0.get(id)
-                && seen.insert(id)
+            if let Some((parents, _)) = self.0.get(id)
+                && out.insert(id)
             {
-                out.extend(files.iter().cloned());
                 next.extend(parents.iter().map(String::as_str));
             }
         }
         out
+    }
+
+    /// Every file that a commit on the way to this one changed, also when a
+    /// later one took it back.
+    fn touched(&self, tip: &str) -> BTreeSet<String> {
+        let all = self.until(tip).into_iter();
+        all.flat_map(|id| &self.0[id].1).cloned().collect()
     }
 }
 
@@ -975,13 +1009,38 @@ fn find_base(g: &Git, asked: Option<&str>) -> Result<Target, Problem> {
     Err(Problem::NoBase)
 }
 
+/// What a branch of mine is by now. Its pull request may have got commits from
+/// another machine. Nothing when those are not here.
+fn newest(g: &Git, local: &str, pr: Option<&&Pull>) -> Result<Option<String>, Problem> {
+    let Some(p) = pr.filter(|p| !p.head.is_empty() && p.head != local) else {
+        return Ok(Some(local.to_owned()));
+    };
+    let Some(head) = g.commit_of(p)? else {
+        return Ok(None);
+    };
+    // Else it has commits that are not pushed yet, or was rebased here.
+    let behind = g.contains(&head, local)?;
+    Ok(Some(if behind { head } else { local.to_owned() }))
+}
+
+/// Whether a local branch is only a copy of a pull request of someone else,
+/// also an old one, such as after a review.
+fn is_copy(g: &Git, local: &str, upstream: &str, p: &Pull) -> bool {
+    let has = |new: &str, old: &str| g.contains(new, old).unwrap_or(false);
+    let Ok(Some(head)) = g.commit_of(p) else {
+        return false;
+    };
+    // They may have rebased it since.
+    let follows = || !upstream.is_empty() && g.commit(upstream) == Ok(Some(head.clone()));
+    has(&head, local) || follows() && !has(local, &head)
+}
+
 /// Local branches, and my pull requests whose branch is not here.
 fn items(g: &Git, ask: &Ask, base: &Target, left: &mut Vec<Left>) -> Result<Vec<Item>, Problem> {
     let slugs: Vec<String> = remotes(g)?.iter().filter_map(|(_, u)| slug(u)).collect();
     let here = |p: &&Pull| slugs.contains(&p.repo.to_lowercase());
     let mine: Vec<&Pull> = ask.mine.iter().filter(here).collect();
-    let format =
-        "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(upstream:track)%00%(HEAD)";
+    let format = "--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(upstream)%00%(upstream:track)%00%(HEAD)";
     let r = g.git(&["for-each-ref", format, "refs/heads"])?;
     if !r.ok {
         return Err(Problem::Failed(first_line(&r.err)));
@@ -1002,8 +1061,11 @@ fn items(g: &Git, ask: &Ask, base: &Target, left: &mut Vec<Left>) -> Result<Vec<
     let mut out = Vec::new();
     let mut wanted: HashSet<&str> = ask.only.iter().map(String::as_str).collect();
     let mut on_a_branch = false;
+    // Branches here that are not compared, because the pull request is.
+    let mut copies: HashSet<String> = HashSet::new();
     for line in String::from_utf8_lossy(&r.out).lines() {
-        let [name, commit, at, track, head] = line.split('\0').collect::<Vec<_>>()[..] else {
+        let [name, commit, at, upstream, track, head] = line.split('\0').collect::<Vec<_>>()[..]
+        else {
             continue;
         };
         let name = name.strip_prefix("refs/heads/").unwrap_or(name);
@@ -1014,18 +1076,34 @@ fn items(g: &Git, ask: &Ask, base: &Target, left: &mut Vec<Left>) -> Result<Vec<
         let mut prs: Vec<Option<&&Pull>> =
             mine.iter().filter(|p| p.branch == name).map(Some).collect();
         if prs.is_empty() {
+            let mut same = ask.others.iter().filter(here).filter(|p| p.branch == name);
+            if !named && same.any(|p| is_copy(g, commit, upstream, p)) {
+                copies.insert(clean(name));
+                continue;
+            }
             prs.push(None);
         }
-        out.extend(prs.into_iter().map(|pr| Item {
-            side: side(name, pr),
-            commit: commit.to_owned(),
-            base: pr.and_then(|p| elsewhere(p)),
-            at: at.parse().unwrap_or(0),
-            gone: track == "[gone]" && pr.is_none(),
-            named,
-            mine: true,
-            is_base: base.branch == name && !named,
-        }));
+        for pr in prs {
+            let Some(commit) = newest(g, commit, pr)? else {
+                left.push(Left {
+                    side: side(name, pr),
+                    why: Why::NotFetched,
+                    named,
+                });
+                copies.insert(clean(name));
+                continue;
+            };
+            out.push(Item {
+                side: side(name, pr),
+                commit,
+                base: pr.and_then(|p| elsewhere(p)),
+                at: at.parse().unwrap_or(0),
+                gone: track == "[gone]" && pr.is_none(),
+                named,
+                mine: true,
+                is_base: base.branch == name && !named,
+            });
+        }
     }
     if !on_a_branch && wanted.remove("HEAD") {
         let commit = g.commit("HEAD")?;
@@ -1040,17 +1118,15 @@ fn items(g: &Git, ask: &Ask, base: &Target, left: &mut Vec<Left>) -> Result<Vec<
             is_base: false,
         });
     }
-    let local: HashSet<String> = out.iter().map(|i| i.side.branch.clone()).collect();
+    let mut local: HashSet<String> = out.iter().map(|i| i.side.branch.clone()).collect();
+    local.extend(copies);
     let absent = mine.iter().filter(|p| !local.contains(&clean(&p.branch)));
     let others = ask.others.iter().filter(here);
     for p in absent.copied().chain(others) {
         let side = side(&p.branch, Some(&p));
         let mine = p.author.is_empty();
         let named = mine && wanted.remove(p.branch.as_str());
-        // A name from GitHub never reaches git, only the number of a commit.
-        let known = !p.head.is_empty() && p.head.bytes().all(|b| b.is_ascii_hexdigit());
-        let commit = if known { g.commit(&p.head)? } else { None };
-        match commit {
+        match g.commit_of(p)? {
             Some(commit) => out.push(Item {
                 side,
                 commit,
@@ -1146,11 +1222,28 @@ pub fn check(ask: &Ask) -> Result<Report, Problem> {
     let onto: Vec<_> = onto
         .map(|(i, b)| (bases[*b].commit.clone(), i.commit.clone()))
         .collect();
+    let alone = g.merges(&onto)?;
+    // Only those that conflict. Asked for by name or with an open pull request,
+    // that is worth knowing in any case.
+    let doubtful: Vec<(&str, &str)> = items
+        .iter()
+        .zip(&onto)
+        .zip(&alone)
+        .filter(|((i, _), m)| {
+            let conflicts = m.as_ref().is_some_and(|m| !m.files.is_empty());
+            conflicts && i.mine && !i.named && i.side.pr.is_none() && !i.is_base
+        })
+        .map(|((_, (base, tip)), _)| (base.as_str(), tip.as_str()))
+        .collect();
+    let merged = merged_before(&g, &doubtful)?;
     let mut found: Vec<Found> = Vec::new();
-    for ((item, base), merge) in items.into_iter().zip(base_of).zip(g.merges(&onto)?) {
+    for ((item, base), merge) in items.into_iter().zip(base_of).zip(alone) {
         let why = match merge {
             None => Why::CannotCompare,
             Some(m) if m.files.is_empty() && m.tree == bases[base].tree => Why::Merged,
+            Some(_) if item.side.pr.is_none() && !item.named && merged.contains(&item.commit) => {
+                Why::Merged
+            }
             Some(merge) => {
                 found.push(Found { item, base, merge });
                 continue;
@@ -1301,6 +1394,66 @@ pub fn check(ask: &Ask) -> Result<Report, Problem> {
         conflicts,
         left_out: left,
     })
+}
+
+/// Those that were squashed or rebased into their base, which changed the same
+/// lines again since then. No commit leads from one to the other, so this looks
+/// for the place where the base got all of the branch. Takes pairs of a base and
+/// a branch.
+fn merged_before(g: &Git, pairs: &[(&str, &str)]) -> Result<HashSet<String>, Problem> {
+    let mut out = HashSet::new();
+    // Pull requests that go elsewhere are not among them, so there is one base.
+    let Some((base, _)) = pairs.first() else {
+        return Ok(out);
+    };
+    let mut starts = Vec::new();
+    let mut sides = Vec::new();
+    for (_, tip) in pairs {
+        let start = g.setting(&["merge-base", base, tip])?;
+        sides.push((g.tree(&start)?, g.tree(tip)?));
+        starts.push(start);
+    }
+    let mut args = vec!["merge-base", "--octopus", base];
+    args.extend(starts.iter().map(String::as_str));
+    // A clone can lack what this is made of.
+    let Ok(history) = g.history(&g.setting(&args)?, &[base]) else {
+        return Ok(out);
+    };
+    let all = history.until(base);
+    let mut tries: Vec<(String, String)> = Vec::new();
+    let mut results: Vec<&str> = Vec::new();
+    for (((_, tip), start), changes) in pairs.iter().zip(&starts).zip(g.changes(&sides)?) {
+        let files: HashSet<&String> = changes.all().collect();
+        let mut places: Vec<(usize, Reverse<usize>, &str)> = all
+            .difference(&history.until(start))
+            .map(|id| {
+                let its = &history.0[*id].1;
+                let same = its.iter().filter(|f| files.contains(f)).count();
+                (same, Reverse(its.len()), *id)
+            })
+            .filter(|(same, ..)| *same > 0)
+            .collect();
+        // The one that brought the branch has most of its files, and few others.
+        places.sort_unstable_by(|a, b| b.cmp(a));
+        places.truncate(MAX_PLACES);
+        for (.., id) in places {
+            // One commit for all of it came from a merge into the one before.
+            // Of several, the last has all.
+            let before = history.0[id].0.first().map(String::as_str);
+            for onto in before.into_iter().chain([id]) {
+                tries.push((onto.to_owned(), (*tip).to_owned()));
+                results.push(id);
+            }
+        }
+    }
+    let trees = g.trees(&results)?;
+    let merges = g.merges(&tries)?.into_iter().zip(trees);
+    for ((_, tip), (m, tree)) in tries.into_iter().zip(merges) {
+        if m.is_some_and(|m| m.files.is_empty() && m.tree == tree) {
+            out.insert(tip);
+        }
+    }
+    Ok(out)
 }
 
 /// Where the branch of a remote stands in the list. It is added when it is new,
@@ -1821,6 +1974,75 @@ pub mod tests {
         );
     }
 
+    /// GitHub squashes, and the branch stays here until somebody deletes it. The
+    /// next change of the same lines must not bring it back as a conflict.
+    #[test]
+    fn a_squashed_branch_stays_merged_when_the_base_goes_on() {
+        let r = Repo::new("squashed");
+        r.write("ends.txt", "b\n}\n}\n");
+        r.commit("ends");
+        r.branch("squashed", "main", |r| r.write("base.txt", "a\n"));
+        r.branch("rebased", "main", |r| {
+            r.write("keep.txt", "1\n");
+            r.commit("one");
+            r.write("keep.txt", "2\n");
+        });
+        // Merged once more into the squashed commit, this one does not fit.
+        r.branch("odd", "main", |r| r.write("ends.txt", "b\n}\n"));
+        r.branch("more", "squashed", |r| r.write("base.txt", "more\n"));
+        r.branch("open", "main", |r| r.write("base.txt", "open\n"));
+        r.write("ends.txt", "}\n}\n");
+        r.commit("before odd");
+        for name in ["squashed", "odd"] {
+            r.git(&["merge", "-q", "--squash", name]);
+            r.commit(name);
+        }
+        r.git(&["cherry-pick", "main..rebased"]);
+        for file in ["base.txt", "keep.txt", "ends.txt"] {
+            r.write(file, "on\n");
+        }
+        r.commit("on");
+        let got = r.check();
+        // What was never merged is still told, also on top of what was.
+        assert_eq!(
+            short(&got),
+            [
+                "more+main: base.txt content",
+                "more+open: base.txt content",
+                "open+main: base.txt content",
+            ]
+        );
+        let merged = ["odd", "rebased", "squashed"].map(|n| (n, Why::Merged));
+        assert_eq!(left(&got), merged);
+        // Pushed again, it does conflict.
+        let base = "squashed+main: base.txt content";
+        let only = vec!["squashed".to_owned()];
+        let got = check(&Ask { only, ..r.ask() }).unwrap();
+        assert!(short(&got).contains(&base.into()), "{got:?}");
+        r.git(&["remote", "add", "origin", "https://github.com/example/web"]);
+        let mine = vec![pull(1, "squashed", &r.git(&["rev-parse", "squashed"]))];
+        let got = check(&Ask { mine, ..r.ask() }).unwrap();
+        assert!(short(&got).contains(&base.into()), "{got:?}");
+    }
+
+    /// As many as are looked at, and one more.
+    #[test]
+    fn a_merge_is_looked_for_in_a_few_places() {
+        for (after, merged) in [(MAX_PLACES - 1, true), (MAX_PLACES, false)] {
+            let r = Repo::new("places-of-merge");
+            r.branch("a", "main", |r| r.write("base.txt", "a\n"));
+            r.git(&["merge", "-q", "--squash", "a"]);
+            // It touches one more file, so the others come first.
+            r.write("more", "x\n");
+            r.commit("a");
+            for i in 0..after {
+                r.write("base.txt", &format!("{i}\n"));
+                r.commit("on");
+            }
+            assert_eq!(r.check().conflicts.is_empty(), merged, "{after}");
+        }
+    }
+
     /// As many as are compared, and one more.
     #[test]
     fn too_many_branches_leave_the_oldest_out() {
@@ -2008,6 +2230,86 @@ pub mod tests {
             short(&got),
             ["a+b2: base.txt content", "a+c: base.txt content"]
         );
+    }
+
+    /// Commits that came to a pull request from another machine.
+    #[test]
+    fn a_branch_behind_its_pull_request_does_not_stand_for_it() {
+        let r = Repo::new("behind");
+        r.git(&["remote", "add", "origin", "https://github.com/example/web"]);
+        r.branch("a", "main", |r| r.write("keep.txt", "a\n"));
+        r.branch("b", "main", |r| r.write("base.txt", "b\n"));
+        r.branch("newer", "a", |r| r.write("base.txt", "a\n"));
+        r.branch("rebased", "main", |r| r.write("base.txt", "c\n"));
+        let head = |b: &str| r.git(&["rev-parse", b]);
+        let (old, newer, rebased) = (head("a"), head("newer"), head("rebased"));
+        r.git(&["branch", "-q", "-D", "newer", "rebased"]);
+        let look = |local: &str, head: &str, only: &[&str]| {
+            r.git(&["branch", "-q", "-f", "a", local]);
+            let got = check(&Ask {
+                mine: vec![pull(1, "a", head)],
+                only: only.iter().map(|s| (*s).to_owned()).collect(),
+                ..r.ask()
+            });
+            let got = got.unwrap();
+            let left = left(&got).into_iter().map(|(b, why)| (b.to_owned(), why));
+            (short(&got), left.collect::<Vec<_>>(), got.is_partial())
+        };
+        let clash = || vec!["a+b: base.txt content".to_owned()];
+        assert_eq!(look(&old, &newer, &[]), (clash(), vec![], false));
+        // Not pushed yet, or rebased here.
+        assert_eq!(look(&newer, &old, &[]), (clash(), vec![], false));
+        assert_eq!(look(&newer, &rebased, &[]), (clash(), vec![], false));
+        assert_eq!(look(&old, &rebased, &[]), (vec![], vec![], false));
+        // Its commits are not here, so nobody can tell.
+        let left = || vec![("a".to_owned(), Why::NotFetched)];
+        let unknown = "0".repeat(40);
+        assert_eq!(look(&old, &unknown, &[]), (vec![], left(), false));
+        assert_eq!(look(&old, &unknown, &["a"]), (vec![], left(), true));
+    }
+
+    /// The branch of someone else, left here after a review, is no other branch
+    /// than their pull request.
+    #[test]
+    fn a_copy_of_their_branch_does_not_conflict_with_it() {
+        let r = Repo::new("review");
+        r.git(&["remote", "add", "origin", "https://github.com/example/web"]);
+        r.branch("mine", "main", |r| r.write("base.txt", "m\n"));
+        r.branch("theirs", "main", |r| r.write("base.txt", "1\n"));
+        r.branch("on", "theirs", |r| r.write("base.txt", "2\n"));
+        r.branch("rebased", "main", |r| r.write("base.txt", "3\n"));
+        let head = |b: &str| r.git(&["rev-parse", b]);
+        let (old, on, rebased) = (head("theirs"), head("on"), head("rebased"));
+        r.git(&["branch", "-q", "-D", "on", "rebased"]);
+        let look = |head: &str, only: &[&str]| {
+            let mut p = pull(9, "theirs", head);
+            p.author = "aki".into();
+            let got = check(&Ask {
+                others: vec![p],
+                only: only.iter().map(|s| (*s).to_owned()).collect(),
+                ..r.ask()
+            });
+            let got = got.unwrap();
+            (short(&got), got.branches.len())
+        };
+        let once = || (vec!["mine+theirs: base.txt content".to_owned()], 2);
+        assert_eq!(look(&old, &[]), once());
+        assert_eq!(look(&on, &[]), once());
+        // Only by its name, it may be another one.
+        assert_eq!(look(&rebased, &[]).1, 3);
+        r.git(&["update-ref", "refs/remotes/origin/theirs", &rebased]);
+        r.git(&[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ]);
+        r.git(&["branch", "-q", "-u", "origin/theirs", "theirs"]);
+        assert_eq!(look(&rebased, &[]), once());
+        // With a commit of mine on top, or asked for by name, it counts.
+        assert_eq!(look(&on, &["theirs"]).1, 3);
+        r.git(&["update-ref", "refs/remotes/origin/theirs", &old]);
+        r.git(&["branch", "-q", "-f", "theirs", &on]);
+        assert_eq!(look(&old, &[]).1, 3);
     }
 
     /// One that goes to a release is not compared with one that goes to main.
