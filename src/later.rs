@@ -6,7 +6,8 @@
 //! comment therefore counts, and stays open.
 
 use crate::classify::PrState;
-use crate::files::Local;
+use crate::config::FOLLOWUP_PHRASES_0_1_5;
+use crate::files::{Done, Local};
 use crate::model::{Board, Followup, Mention, Pr, PrLink};
 use crate::text::{self, Ts, clean, excerpt};
 use serde::Serialize;
@@ -1460,9 +1461,23 @@ fn by_itself(f: &Followup) -> (Standing, Option<String>) {
     (standing, Some(format!("{repo}#{number}")))
 }
 
-/// Whether the note of 0.1.5 or older, which counted them, covers all.
+/// Whether the note of 0.1.5 or older, which counted them, covers all. It was
+/// about others when it could not know one of these, because that was said
+/// later or without one of its phrases.
 fn all_done(pr: &str, all: &[Followup], local: &Local) -> bool {
-    local.done.get(pr).is_some_and(|d| d.count >= all.len())
+    let known = |f: &Followup| {
+        let said = [Some(&f.excerpt), f.about.as_ref()].into_iter().flatten();
+        let said: String = said.flat_map(|s| squeeze(s)).collect();
+        let has = |p: &str| said.contains(&squeeze(p).into_iter().collect::<String>());
+        FOLLOWUP_PHRASES_0_1_5.iter().any(|p| has(p))
+    };
+    let covers = |d: &Done| {
+        d.count >= all.len()
+            && all
+                .iter()
+                .all(|f| f.id.is_empty() || f.at <= d.at && known(f))
+    };
+    local.done.get(pr).is_some_and(covers)
 }
 
 pub fn all(pr: &Pr) -> &[Followup] {
@@ -1554,7 +1569,7 @@ impl Edit {
         if self.all.iter().any(|f| f.id.is_empty()) {
             if self.done {
                 let count = self.all.len();
-                let note = crate::files::Done { count, at: self.at };
+                let note = Done { count, at: self.at };
                 l.done.insert(self.pr.clone(), note);
             } else {
                 l.done.remove(&self.pr);
@@ -2577,22 +2592,33 @@ pub mod tests {
 
     #[test]
     fn notes_of_older_versions_still_count() {
-        use Standing::*;
+        use Standing::{Done as Is, Open};
         let b = board();
         let old = |count| {
             let mut l = Local::default();
-            l.done
-                .insert("PR_1".into(), crate::files::Done { count, at: 5 });
+            l.done.insert("PR_1".into(), Done { count, at: 100 });
             l
         };
         let now = |l: &Local| [0, 1].map(|i| standing(&b.prs[0], &all(&b.prs[0])[i], l));
-        assert_eq!(now(&old(2)), [Done, Done]);
+        assert_eq!(now(&old(2)), [Is, Is]);
         // Another one came since.
         assert_eq!(now(&old(1)), [Open, Open]);
         // Taking one back leaves the other as it was.
         let mut l = old(2);
         edit(&b.prs[0], &["2"], false).apply(&mut l);
-        assert_eq!((now(&l), l.done.len()), ([Done, Open], 0));
+        assert_eq!((now(&l), l.done.len()), ([Is, Open], 0));
+        // As many as were counted, but not the same ones.
+        let mut pr = b.prs[0].clone();
+        let all = &mut pr.detail.as_mut().unwrap().followups;
+        all[1].at = 101;
+        assert_eq!(left(&pr, &old(2)).0, 2);
+        let all = &mut pr.detail.as_mut().unwrap().followups;
+        all[1].at = 100;
+        all[1].excerpt = "This belongs in its own PR".into();
+        assert_eq!(left(&pr, &old(2)).0, 2);
+        let all = &mut pr.detail.as_mut().unwrap().followups;
+        all[1].about = Some("以下は別 PRで".into());
+        assert_eq!(left(&pr, &old(2)).0, 0);
     }
 
     #[test]

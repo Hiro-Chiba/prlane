@@ -162,7 +162,7 @@ const FOLLOWUP_PHRASES: [&str; 142] = [
 ];
 /// What was saved with the other settings up to 0.1.5. Nobody chose it, so it
 /// must not keep the newer ones away.
-const FOLLOWUP_PHRASES_0_1_5: [&str; 7] = [
+pub const FOLLOWUP_PHRASES_0_1_5: [&str; 7] = [
     "別PR",
     "別のPR",
     "別プルリク",
