@@ -30,7 +30,7 @@ const GIT_NEEDED: (u32, u32) = (2, 39);
 const GIT_WITH_ATTRIBUTES: (u32, u32) = (2, 43);
 /// Git's own merge. It gives up on binary files, which is a conflict too.
 const USUAL_MERGE: &str = "git merge-file -q %A %O %B || exit 1";
-/// Tried in this order when `origin/HEAD` is not set.
+/// Tried in this order when the remote does not say.
 const USUAL_BASES: [&str; 4] = ["main", "master", "develop", "trunk"];
 /// These decide where git looks, and may come from a hook or a script.
 const NOT_PASSED_ON: [&str; 11] = [
@@ -981,7 +981,22 @@ struct Target {
     commit: String,
 }
 
-fn find_base(g: &Git, asked: Option<&str>) -> Result<Target, Problem> {
+/// Where pull requests go. In the clone of a fork that is not `origin`, and the
+/// main branch of a fork can be old.
+fn home<'a>(remotes: &'a [(String, String)], ask: &Ask) -> &'a str {
+    let goes_to = |all: &[Pull]| -> BTreeSet<&'a str> {
+        let of = |s: String| all.iter().any(|p| p.repo.eq_ignore_ascii_case(&s));
+        let to = |url: &str| slug(url).is_some_and(of);
+        let those = remotes.iter().filter(|(_, url)| to(url));
+        those.map(|(name, _)| name.as_str()).collect()
+    };
+    let all = [goes_to(&ask.mine), goes_to(&ask.others)];
+    let first = all.iter().find(|names| !names.is_empty());
+    let other = first.filter(|names| !names.contains("origin"));
+    other.and_then(|names| names.first()).unwrap_or(&"origin")
+}
+
+fn find_base(g: &Git, asked: Option<&str>, home: &str) -> Result<Target, Problem> {
     let target = |name: &str, remote: bool, commit| Target {
         name: name.to_owned(),
         branch: match name.split_once('/') {
@@ -998,10 +1013,20 @@ fn find_base(g: &Git, asked: Option<&str>) -> Result<Target, Problem> {
         let remote = !local && g.commit(&format!("refs/remotes/{name}"))?.is_some();
         return Ok(target(name, remote, id));
     }
-    let head = g.setting(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])?;
-    let usual = |at: &str| USUAL_BASES.map(|b| format!("refs/{at}{b}"));
-    let names = std::iter::once(head).chain(usual("remotes/origin/"));
-    for name in names.chain(usual("heads/")).filter(|n| !n.is_empty()) {
+    let head = |at: &str| g.setting(&["symbolic-ref", "--quiet", &format!("{at}HEAD")]);
+    let usual = |at: &str| USUAL_BASES.map(|b| format!("{at}{b}"));
+    let origin = "refs/remotes/origin/";
+    let of_origin = head(origin)?;
+    let mut names = Vec::new();
+    if home != "origin" {
+        // Only a clone writes down the main branch, and a fork has the same.
+        let at = format!("refs/remotes/{home}/");
+        names.extend([head(&at)?, of_origin.replacen(origin, &at, 1)]);
+        names.extend(usual(&at));
+    }
+    names.push(of_origin);
+    let names = names.into_iter().chain(usual(origin));
+    for name in names.chain(usual("refs/heads/")).filter(|n| !n.is_empty()) {
         if let Some(id) = g.commit(&name)? {
             let remote = name.strip_prefix("refs/remotes/");
             let short = remote.or(name.strip_prefix("refs/heads/")).unwrap_or(&name);
@@ -1165,7 +1190,9 @@ fn items(g: &Git, ask: &Ask, base: &Target, left: &mut Vec<Left>) -> Result<Vec<
 
 pub fn check(ask: &Ask) -> Result<Report, Problem> {
     let mut g = Git::open(&ask.dir, &ask.scratch)?;
-    let target = find_base(&g, ask.base.as_deref())?;
+    let remotes = remotes(&g)?;
+    let home = home(&remotes, ask);
+    let target = find_base(&g, ask.base.as_deref(), home)?;
     let mut left: Vec<Left> = Vec::new();
     let mut items = items(&g, ask, &target, &mut left)?;
     g.follow_attributes(&target.commit)?;
@@ -1191,8 +1218,8 @@ pub fn check(ask: &Ask) -> Result<Report, Problem> {
         false
     });
 
-    let mut names: Vec<String> = remotes(&g)?.into_iter().map(|(name, _)| name).collect();
-    names.sort_by_key(|n| n != "origin");
+    let mut names: Vec<String> = remotes.iter().map(|(name, _)| name.clone()).collect();
+    names.sort_by_key(|n| (n != home, n != "origin"));
     let mut bases: Vec<Base> = Vec::new();
     let mut base_of: Vec<usize> = Vec::new();
     bases.push(Base {
@@ -2612,6 +2639,133 @@ pub mod tests {
         assert_eq!(short(&got), Vec::<String>::new());
         let cannot = ["a", "b"].map(|n| (n, Why::CannotCompare));
         assert_eq!(left(&got), cannot);
+    }
+
+    /// Such as the one that holds the pages of a web site.
+    #[test]
+    fn a_branch_with_a_start_of_its_own_stops_nobody() {
+        let r = Repo::new("orphan");
+        r.branch("a", "main", |r| r.write("base.txt", "a\n"));
+        r.branch("b", "main", |r| r.write("base.txt", "b\n"));
+        r.git(&["checkout", "-q", "--orphan", "gh-pages"]);
+        r.write("index.html", "x\n");
+        r.commit("pages");
+        let got = r.check();
+        assert_eq!(short(&got), ["a+b: base.txt content"]);
+        assert_eq!(left(&got), [("gh-pages", Why::CannotCompare)]);
+        assert!(!got.is_partial());
+    }
+
+    /// Work that was committed on `main`, also when it is a pull request from
+    /// the main branch of a fork.
+    #[test]
+    fn commits_on_the_main_branch_count() {
+        let r = Repo::new("on main");
+        r.git(&["remote", "add", "origin", "https://github.com/example/web"]);
+        r.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        r.branch("b", "main", |r| r.write("base.txt", "b\n"));
+        r.write("base.txt", "mine\n");
+        r.commit("mine");
+        for mine in [vec![], vec![pull(1, "main", "")]] {
+            let got = check(&Ask { mine, ..r.ask() }).unwrap();
+            assert_eq!(short(&got), ["b+main: base.txt content"]);
+        }
+    }
+
+    /// Large files are text that says where they are, and a link is a file too.
+    #[test]
+    fn large_files_and_links_conflict_too() {
+        let r = Repo::new("large");
+        let large = |c: &str| format!("oid sha256:{}\nsize 9\n", c.repeat(64));
+        r.write(".gitattributes", "*.psd filter=lfs merge=lfs -text\n");
+        r.git(&[
+            "config",
+            "merge.lfs.driver",
+            "git lfs merge-driver %O %A %B",
+        ]);
+        r.write("a.psd", &large("0"));
+        r.commit("large");
+        for name in ["1", "2"] {
+            r.branch(name, "main", |r| {
+                r.write("a.psd", &large(name));
+                // As `ln -s` does it, which Windows may not allow.
+                r.remove("keep.txt");
+                r.write("to", name);
+                let id = r.git(&["hash-object", "-w", "to"]);
+                r.remove("to");
+                let link = format!("120000,{id},keep.txt");
+                r.git(&["update-index", "--add", "--cacheinfo", &link]);
+                r.git(&["commit", "-q", "-m", "link"]);
+                r.git(&["checkout", "-q", "--", "keep.txt"]);
+            });
+        }
+        let both = ["1+2: a.psd content, keep.txt content"];
+        assert_eq!(short(&r.check()), both);
+    }
+
+    /// In the clone of a fork, whose main branch is as old as the fork.
+    #[test]
+    fn a_fork_goes_where_its_pull_requests_go() {
+        let r = Repo::new("fork");
+        r.git(&["remote", "add", "origin", "https://github.com/me/web"]);
+        let theirs = "https://github.com/example/web.git";
+        r.git(&["remote", "add", "company", theirs]);
+        let at = |name: &str, commit: &str| {
+            let id = r.git(&["rev-parse", commit]);
+            r.git(&["update-ref", &format!("refs/remotes/{name}"), &id]);
+        };
+        at("origin/next", "main");
+        at("origin/main", "main");
+        let head = ["refs/remotes/origin/HEAD", "refs/remotes/origin/next"];
+        r.git(&["symbolic-ref", head[0], head[1]]);
+        r.branch("fix", "main", |r| r.write("base.txt", "fix\n"));
+        r.branch("old", "main", |r| r.write("old.txt", "a\n"));
+        at("origin/release", "old");
+        r.branch("back", "main", |r| r.write("old.txt", "b\n"));
+        r.write("base.txt", "on\n");
+        r.commit("on");
+        at("company/next", "main");
+        at("company/main", "main");
+        at("company/release", "main");
+        r.git(&["reset", "-q", "--hard", "origin/main"]);
+        r.git(&["branch", "-q", "-D", "old"]);
+        let told = |mine: &[Pull], others: &[Pull], base: Option<&str>| {
+            let ask = Ask {
+                mine: mine.to_vec(),
+                others: others.to_vec(),
+                base: base.map(str::to_owned),
+                ..r.ask()
+            };
+            let got = check(&ask).unwrap();
+            (got.base.clone(), short(&got))
+        };
+        let mut fix = pull(1, "fix", "");
+        fix.base = "next".into();
+        let found = vec!["fix+company/next: base.txt content".to_owned()];
+        let upstream = ("company/next".to_owned(), found);
+        let origin = ("origin/next".to_owned(), vec![]);
+        assert_eq!(told(&[fix.clone()], &[], None), upstream);
+        // Its release is that of the same repository.
+        let mut back = pull(2, "back", "");
+        back.base = "release".into();
+        assert_eq!(told(&[fix.clone(), back], &[], None), upstream);
+        // Nothing says so, or a pull request inside of the fork.
+        assert_eq!(told(&[], &[], None), origin);
+        let mut inside = pull(3, "back", "");
+        inside.repo = "me/web".into();
+        assert_eq!(told(&[fix.clone(), inside], &[], None), origin);
+        // Those of other people tell it as well.
+        let mut other = pull(4, "theirs", "");
+        other.author = "aki".into();
+        assert_eq!(told(&[], &[other], None), upstream);
+        assert_eq!(told(&[fix.clone()], &[], Some("origin/next")), origin);
+        r.git(&["update-ref", "-d", "refs/remotes/company/next"]);
+        assert_eq!(told(&[fix.clone()], &[], None).0, "company/main");
+        // Never fetched.
+        for name in ["main", "release"] {
+            r.git(&["update-ref", "-d", &format!("refs/remotes/company/{name}")]);
+        }
+        assert_eq!(told(&[fix], &[], None), origin);
     }
 
     /// Its base is on another remote, or nowhere here.
