@@ -1278,12 +1278,16 @@ pub fn shorten(text: &str) -> String {
 }
 
 /// A name that lasts over versions and machines. It comes from the comment and
-/// its words, so that a comment that was changed comes back.
+/// its words, so that a comment that was changed comes back. The number of the
+/// comment is enough, and stays when the repository gets another name.
 pub fn id(url: &str, text: &str, taken: &HashSet<String>) -> String {
     // FNV-1a. The hash of the standard library may change.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut add = |b: u8| h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-    url.bytes()
+    let place = place_of(url);
+    let place = place.as_deref().unwrap_or(url);
+    place
+        .bytes()
         .chain([0])
         .chain(text.bytes())
         .for_each(&mut add);
@@ -1421,7 +1425,8 @@ pub fn connect(board: &mut Board) {
         read: bool,
     }
     let mut mine: HashMap<Name, Mine> = HashMap::new();
-    let mut by_comment: HashMap<(Name, String), Vec<Name>> = HashMap::new();
+    // Without the repository, which may have had another name back then.
+    let mut by_comment: HashMap<String, Vec<Name>> = HashMap::new();
     let mut by_pr: HashMap<Name, Vec<Name>> = HashMap::new();
     for p in &board.prs {
         let me = name(&p.repo, p.number);
@@ -1430,8 +1435,7 @@ pub fn connect(board: &mut Board) {
             if of == me {
                 continue;
             }
-            if let Some(place) = &m.place {
-                let place = (of.clone(), place.clone());
+            if let Some(place) = m.place.clone() {
                 by_comment.entry(place).or_default().push(me.clone());
             }
             by_pr.entry(of).or_default().push(me.clone());
@@ -1463,7 +1467,7 @@ pub fn connect(board: &mut Board) {
             *points.entry(f.url.clone()).or_default() += 1;
         }
         for f in &mut d.followups {
-            let told = place_of(&f.url).and_then(|c| by_comment.get(&(me.clone(), c)));
+            let told = place_of(&f.url).and_then(|c| by_comment.get(&c));
             // What I answered with. An older one cannot be the work on it.
             let answered = f.answers.iter().map(|m| named(m, &repo));
             let answered = answered.filter(|n| {
@@ -1480,7 +1484,8 @@ pub fn connect(board: &mut Board) {
                 });
                 last.and_then(link)
             };
-            let told = latest(told.cloned().unwrap_or_default());
+            let told = told.into_iter().flatten().filter(|n| **n != me);
+            let told = latest(told.cloned().collect());
             // Of several points, neither the comment nor the answer tells which.
             let vague = points[&f.url] > 1 || told.is_none() && f.several;
             let found = told.or_else(|| latest(answered.collect()));
@@ -2306,7 +2311,11 @@ pub mod tests {
         // Saved in notes, so it must never change.
         assert_eq!(
             id("https://github.com/a/b/pull/1#discussion_r1", "x", &none),
-            "72dc3fd044"
+            "89dd5267e8"
+        );
+        assert_eq!(
+            id("https://github.com/c/d/pull/1#discussion_r1", "x", &none),
+            id("https://github.com/a/b/pull/1#discussion_r1", "x", &none)
         );
         let a = id("u", "one", &none);
         assert_ne!(a, id("u", "two", &none));
@@ -2430,6 +2439,23 @@ pub mod tests {
         b.prs.truncate(1);
         connect(&mut b);
         assert_eq!(both(&b), [Done, Open]);
+    }
+
+    /// The merged one is kept under the name that the repository had.
+    #[test]
+    fn a_repository_with_another_name_stays_connected() {
+        let mut b = board();
+        b.prs[1].repo = "example/site".into();
+        for name in ["example/site", "example/web"] {
+            let link = format!("https://github.com/{name}/pull/1#discussion_r1");
+            says(&mut b, 1, &link);
+            assert_eq!(both(&b), [Standing::HasPr, Standing::Open], "{name}");
+        }
+        // Still no connection to itself.
+        says(&mut b, 1, "");
+        let link = "https://github.com/example/site/pull/1#discussion_r1";
+        says(&mut b, 0, link);
+        assert_eq!(both(&b), [Standing::Open; 2]);
     }
 
     /// It may have done one of them only.

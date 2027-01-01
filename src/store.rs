@@ -206,6 +206,7 @@ impl Store {
             pr.failed_checks.clear();
             pr.checks_at = 0;
         }
+        pr.repo = l.repository.name_with_owner;
         pr.title = l.title;
         pr.url = l.url;
         pr.branch = l.head_ref_name;
@@ -753,6 +754,16 @@ pub mod tests {
         assert_eq!(state(&s), later::Standing::Done);
         // The very first look at a merged one already counts as seen open.
         assert!(later::all(s.get("PR_1").unwrap())[0].open_after_merge);
+    }
+
+    #[test]
+    fn a_repository_can_get_another_name() {
+        let mut s = store();
+        load(&mut s, light(1, |_| {}), approved());
+        s.apply_light(light(1, |v| {
+            v["repository"] = json!({"nameWithOwner": "example/site"});
+        }));
+        assert_eq!(s.get("PR_1").unwrap().repo, "example/site");
     }
 
     #[test]
