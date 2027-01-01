@@ -109,13 +109,16 @@ class FakeGithub:
             review.update(body=body, bodyText=body, url=f"{self.prs[f'PR_{n}']['url']}#{at}")
         self.change(n)
 
-    def comment(self, n, count=1, text="Could this be simpler?", url="https://github.com/x"):
+    def comment(self, n, count=1, text="Could this be simpler?", url="https://github.com/x", replies=()):
+        """A thread of ken. A reply is who wrote it, what, and the address."""
         with self.lock:
             note = {"body": text, "bodyText": text, "createdAt": iso(time.time()),
                     "diffHunk": "@@ -5,3 +5,4 @@ fn main() {\n     let a = 1;\n+    let b = a;",
                     "url": url, "author": user("ken")}
+            notes = [note] + [{**note, "body": body, "bodyText": body, "url": at, "author": user(who)}
+                              for who, body, at in replies]
             thread = {"isResolved": False, "path": "src/main.rs", "line": 7,
-                      "comments": {"totalCount": 1, "nodes": [note]}}
+                      "comments": {"totalCount": len(notes), "nodes": notes}}
             self.details[f"PR_{n}"]["reviewThreads"] = {
                 "totalCount": count, "nodes": [thread] * count}
         self.change(n)

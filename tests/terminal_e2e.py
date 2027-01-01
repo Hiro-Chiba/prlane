@@ -429,6 +429,30 @@ def a_followup_is_kept_until_it_is_done(c):
     assert s.ended() == 0
 
 
+def a_promise_of_mine_is_listed(c):
+    """From my reply to the pull request that does it."""
+    url = c.github.prs["PR_1"]["url"]
+    c.github.comment(1, replies=[("you", "I'll do that in a separate PR.", f"{url}#discussion_r8")])
+    s = c.open()
+    s.wait("Sample change number 1")
+    c.github.merge(1)
+    s.wait("1 follow-up")
+    s.press("f")
+    s.wait("you: I'll do that in a separate PR.")
+    s.wait("Could this be simpler?")
+    _, v = c.followups()
+    [one] = v["followups"]
+    assert one["mine"] and one["author"] == "you" and one["state"] == "open", one
+    c.github.describe(2, f"Promised in {url}#discussion_r8")
+    s.wait("[~]")
+    c.github.merge(2)
+    s.wait("[\u2713]")
+    s.press("\x1b")
+    s.wait("Merged today")
+    s.press("q")
+    assert s.ended() == 0
+
+
 def the_details_keep_the_past(c):
     """What was settled stays readable, and news arrive while reading."""
     c.github.comment(3, 1, "First point")
@@ -676,7 +700,8 @@ CASES = [
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
     offline_keeps_the_last_board, exclusion_is_saved_and_undone, a_click_opens_the_pull_request,
     the_window_can_change_at_any_time, an_agent_needs_no_other_source, the_details_keep_the_past,
-    a_followup_is_kept_until_it_is_done, settings_reach_an_open_board, notes_reach_the_other_window,
+    a_followup_is_kept_until_it_is_done, a_promise_of_mine_is_listed,
+    settings_reach_an_open_board, notes_reach_the_other_window,
     a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, doctor_measures_every_query, demo_needs_no_network, it_can_be_put_aside_and_brought_back,

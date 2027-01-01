@@ -197,6 +197,7 @@ pub const LABELS: Labels = Labels {
         ("esc", "閉じる"),
     ],
     followup_open: "未対応",
+    followup_mine: "自分",
     followup_in: |pr| format!("{pr} で対応中"),
     followup_maybe: |prs| format!("{prs} で対応しているかもしれません"),
 
@@ -269,7 +270,7 @@ pub const LABELS: Labels = Labels {
     cli_status_branch: "ブランチ名でPRを指定する",
     cli_status_max_age: "情報がこの秒数より古い場合は終了コード3を返す",
     cli_status_refresh: "先にGitHubから最新の状況を取得する",
-    cli_followups: "別のPRでの対応を頼まれた指摘を一覧にする（GitHubには接続しない）",
+    cli_followups: "別のPRに回したことを一覧にする（GitHubには接続しない）",
     cli_followups_after: "\
 例:
   prlane followups                      残っているものを古い順に表示する

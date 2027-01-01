@@ -34,6 +34,9 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Followup {
     pub author: String,
+    /// I said it myself, as a promise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
     pub url: String,
     pub excerpt: String,
     /// Names it in the notes and on the command line. Empty in files of 0.1.5.

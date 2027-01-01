@@ -5,7 +5,7 @@ prlane is a single binary. Data flows one way, and each part can be tested witho
 | Part | Files | Role |
 | --- | --- | --- |
 | Rules | `classify.rs` | Puts a pull request into one lane. Pure, no input or output |
-| Follow-ups | `later.rs`, `followups.rs` | Finds them in a text and says which are done, and the command that prints them |
+| Follow-ups | `later.rs`, `promise.rs`, `followups.rs` | Finds them in a text and says which are done, and the command that prints them |
 | Reading | `query.rs`, `digest.rs` | Queries, and the reduction of answers to facts |
 | State | `store.rs`, `model.rs` | Merges answers into the board and notices changes |
 | Fetching | `engine.rs`, `pace.rs`, `client.rs` | Picks the next query and how long to wait |
@@ -48,7 +48,7 @@ Some choices behind this:
 - **A short "unknown" does not move a card.** Every merge makes GitHub work out mergeability again. For the same commit, the last answer stays until the new one arrives, and `status` says that it is being checked.
 - **New commits after an approval** keep the card where GitHub's decision puts it, with a note.
 - **Unknown values** from GitHub count as unfinished or not approved, never as ready.
-- **Follow-ups** are found by searching for phrases, because GitHub has no such concept. The wording is shown so that a person can judge. One shown too often costs a key, one that is missed is forgotten, so in doubt it is listed and stays open. Only a link to the comment itself, or my own answer in its thread, connects it to another pull request. What is not done keeps its merged pull request on the board, up to 200 of them. No list of GitHub would bring one back, so when its repository is excluded or the account changes, it is put aside in `board.json` and not shown, and one that GitHub hides stays as it was read last.
+- **Follow-ups** are found by searching for phrases, because GitHub has no such concept. The wording is shown so that a person can judge. One shown too often costs a key, one that is missed is forgotten, so in doubt it is listed and stays open. My own comments also explain the change, so there only a sentence that says what I will do counts, or a question that got a plain yes. Only a link to the comment itself, or my own answer in its thread, connects it to another pull request. What is not done keeps its merged pull request on the board, up to 200 of them. No list of GitHub would bring one back, so when its repository is excluded or the account changes, it is put aside in `board.json` and not shown, and one that GitHub hides stays as it was read last.
 
 ## Fetching
 

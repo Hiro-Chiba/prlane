@@ -246,6 +246,7 @@ pub const LABELS: Labels = Labels {
         ("esc", "закрыть"),
     ],
     followup_open: "не сделано",
+    followup_mine: "вы",
     followup_in: |pr| format!("в {pr}"),
     followup_maybe: |prs| format!("возможно, в {prs}"),
 
@@ -319,7 +320,7 @@ pub const LABELS: Labels = Labels {
     cli_status_branch: "Найти PR по ветке",
     cli_status_max_age: "Завершиться с кодом 3, если данные старше указанного числа секунд",
     cli_status_refresh: "Сначала получить данные с GitHub",
-    cli_followups: "Вывести то, что рецензенты оставили для другого PR, не обращаясь к GitHub",
+    cli_followups: "Вывести то, что оставлено для другого PR, не обращаясь к GitHub",
     cli_followups_after: "\
 Примеры:
   prlane followups                      Что осталось, начиная с самого старого

@@ -149,6 +149,7 @@ fn prs(now: Ts, t: &Sample) -> Vec<Pr> {
     edit(&mut p, |d| {
         d.followups = vec![Followup {
             author: "ken".into(),
+            mine: false,
             url: "https://github.com/you/cli-tool/pull/12#pullrequestreview-1".into(),
             excerpt: t.later.into(),
             id: "3f0c2a91be".into(),

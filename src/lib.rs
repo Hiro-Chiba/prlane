@@ -19,6 +19,7 @@ pub mod followups;
 pub mod later;
 pub mod model;
 pub mod pace;
+pub mod promise;
 pub mod query;
 pub mod runner;
 pub mod status;

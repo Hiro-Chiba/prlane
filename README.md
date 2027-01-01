@@ -59,7 +59,7 @@ prlane conflicts       # Find branches that will conflict, before you push
 | `a` | Only repositories of your organizations, or all |
 | `x` / `u` | Exclude the repository, or undo |
 | `p` / `d` | Put on hold, or mark follow-ups done |
-| `f` | What reviewers left for another pull request |
+| `f` | What was left for another pull request |
 | `b` | Conflicts between your branches |
 | `?` | All keys |
 | `q` | Quit |
@@ -78,7 +78,7 @@ In a narrow pane it shows one lane at a time. The number of merges changes color
 prlane status --json                       # Everything open, and what to do next
 prlane status --json web-app#142           # One pull request, with its comments in full
 prlane status --json --column needs_work   # One lane
-prlane followups --json                    # What reviewers left for another pull request
+prlane followups --json                    # What was left for another pull request
 ```
 
 `prlane conflicts --json HEAD` tells whether the current branch will conflict with its base or with another one of yours. Only the local git is asked, and nothing in the repository changes. [More about it](docs/usage.md#conflicts-between-branches).
