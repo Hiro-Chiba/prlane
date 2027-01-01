@@ -674,6 +674,18 @@ impl Tongue {
             .any(|w| self.place(text, w).is_some_and(|p| p.0 == from))
     }
 
+    /// Whether a text of small words says no. "Pas de problème" has a "no" of
+    /// its own, and "pas d'accord" is one.
+    fn denies(&self, text: &str) -> bool {
+        let mut text = text.to_owned();
+        for w in self.yes.iter().filter(|w| w.contains(' ')) {
+            while let Some((from, to)) = self.place(&text, w) {
+                text.replace_range(from..to, "");
+            }
+        }
+        text.split_whitespace().any(|w| self.no.contains(&w))
+    }
+
     /// Whether a text has nothing but small words and those of `more`.
     fn only(&self, text: &str, more: &[&[&str]]) -> bool {
         let known = || self.small.iter().chain(more.iter().copied().flatten());
@@ -804,8 +816,11 @@ pub fn taken_back(tongues: Tongues, before: &str, phrase: &str, behind: &str, as
 }
 
 /// Whether a text only agrees, without the phrases in it, which are blanked.
-pub fn only_agrees(text: &str) -> bool {
-    ALL.iter().any(|t| t.only(&t.read(text), &[t.yes, t.all]))
+pub fn only_agrees(tongues: Tongues, text: &str) -> bool {
+    each(tongues).any(|t| {
+        let text = t.read(text);
+        t.only(&text, &[t.yes, t.all]) && !t.denies(&text)
+    })
 }
 
 /// Whether a text has one of the words that `which` picks.
@@ -830,7 +845,7 @@ mod tests {
     use super::{ALREADY, FAR, NEAR};
     use crate::config::Rules;
     use crate::later::{Phrases, find, only_agrees};
-    use crate::promise::Voice;
+    use crate::promise::{Voice, is_yes};
     use std::sync::LazyLock;
 
     static KNOWN: LazyLock<Phrases> =
@@ -1089,6 +1104,26 @@ mod tests {
             0,
         );
         assert!(!only_agrees("Nicht", &KNOWN));
-        assert!(only_agrees("Sí, en otro PR", &KNOWN));
+    }
+
+    #[test]
+    fn a_no_does_not_agree() {
+        for (s, want) in [
+            ("Sí, en otro PR", true),
+            ("No próximo PR", true),
+            ("Sí, en otro PR, separaten PR", true),
+            ("Pas de problème, dans une autre PR", true),
+            ("Не против, в отдельном PR", true),
+            ("Pas d'accord, dans une autre PR", false),
+            ("Не согласен, в отдельном PR", false),
+            ("No, separate PR", false),
+            ("Oui", false),
+        ] {
+            assert_eq!(only_agrees(s, &KNOWN), want, "{s}");
+        }
+        // Words of other languages change no English answer.
+        for s in ["No, ok", "ok, no", "ok de"] {
+            assert!(!is_yes(s), "{s}");
+        }
     }
 }

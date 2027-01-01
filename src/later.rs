@@ -1114,21 +1114,24 @@ fn is_no_request(phrase: &str, before: &str, behind: &str) -> bool {
 
 /// Whether a text only says yes, or that something next to it can wait.
 pub fn only_agrees(text: &str, phrases: &Phrases) -> bool {
-    let rest = without_phrases(text, phrases);
-    only_agrees_here(&rest) || tongues::only_agrees(&rest)
+    let (rest, tongues) = without_phrases(text, phrases);
+    only_agrees_here(&rest) || tongues::only_agrees(tongues, &rest)
 }
 
-/// Each phrase leaves a blank.
-fn without_phrases(text: &str, phrases: &Phrases) -> String {
+/// Each phrase leaves a blank. Their languages are the ones to read the rest in:
+/// "no" says no in most of them, and "in the" in Portuguese.
+fn without_phrases(text: &str, phrases: &Phrases) -> (String, Tongues) {
     let mut chars: Vec<char> = text.chars().collect();
+    let mut tongues = 0;
     for p in places(&chars, phrases) {
         chars[p.from..=p.to].fill(' ');
+        tongues |= p.tongues;
     }
-    chars.into_iter().collect()
+    (chars.into_iter().collect(), tongues)
 }
 
 /// In English and Japanese.
-fn only_agrees_here(text: &str) -> bool {
+pub fn only_agrees_here(text: &str) -> bool {
     let rest = text.to_lowercase();
     let word = |c: char| c.is_ascii_alphanumeric() || c == '\'';
     let words = rest.split(|c| !word(c)).filter(|w| !w.is_empty());
@@ -1219,8 +1222,7 @@ fn lead(blocks: &[Block], i: usize, phrases: &Phrases, voice: Voice) -> Option<L
         let before = before.to_lowercase().replace(" but ", ",");
         let mut parts = before.rsplit(['、', '，', ',', ';', '(', '（']);
         let clause = parts.next().unwrap_or_default().to_owned();
-        let none = Phrases::new(&[]);
-        let parts: Vec<&str> = parts.filter(|p| only_agrees(p, &none)).collect();
+        let parts: Vec<&str> = parts.filter(|p| only_agrees_here(p)).collect();
         let about = |words: &[&str]| has(&clause, words) || parts.iter().any(|p| has(p, words));
         let all = about(&ALL_OF_IT) || tongues::has(t, &before, |t| t.all);
         // Without a word before the phrase, only the list can be meant.

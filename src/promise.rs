@@ -6,7 +6,7 @@
 //! comments also explain the change, as in "the next PR uses this", so here the
 //! sentence has to say that something will be done.
 
-use crate::later::{Phrases, only_agrees, says, sentences};
+use crate::later::{Phrases, only_agrees, only_agrees_here, says, sentences};
 
 /// Who wrote a text, and so what a phrase in it means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -205,7 +205,7 @@ const YES: [&str; 33] = [
     "承知",
     "構いません",
 ];
-/// Words of a yes that `only_agrees` does not know.
+/// Words of a yes that `only_agrees_here` does not know.
 const MORE_YES: [&str; 20] = [
     "yep",
     "great",
@@ -403,7 +403,7 @@ pub fn is_yes(answer: &str) -> bool {
     for w in MORE_YES {
         first = first.replace(w, " ");
     }
-    only_agrees(&first, &Phrases::new(&[]))
+    only_agrees_here(&first)
 }
 
 #[cfg(test)]
