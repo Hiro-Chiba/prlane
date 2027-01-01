@@ -9,6 +9,7 @@ use crate::classify::PrState;
 use crate::config::FOLLOWUP_PHRASES_0_1_5;
 use crate::files::{Done, Local};
 use crate::model::{Board, Followup, Mention, Pr, PrLink};
+use crate::promise::{self, Voice};
 use crate::text::{self, Ts, clean, excerpt};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -737,7 +738,7 @@ fn marks_off(line: &str) -> String {
 }
 
 /// Where each sentence ends, in characters. A new line ends one as well.
-fn sentences(chars: &[char]) -> Vec<(usize, usize)> {
+pub fn sentences(chars: &[char]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut from = 0;
     for (i, c) in chars.iter().enumerate() {
@@ -869,17 +870,24 @@ fn places(sentence: &[char], phrases: &[String]) -> Vec<Place> {
 }
 
 /// The place of the first phrase in a sentence that nothing takes back.
-fn hit(sentence: &[char], phrases: &[String]) -> Option<usize> {
+fn hit(sentence: &[char], phrases: &[String], voice: Voice) -> Option<usize> {
     let asks = matches!(
         sentence.iter().rfind(|c| !c.is_whitespace()),
         Some('?' | '？')
     );
+    let words = |a: usize, z: usize| sentence[a..z].iter().collect::<String>();
     let wanted = |p: &Place| {
         let near = p.from.saturating_sub(BEFORE);
         let before: String = sentence[near..p.from].iter().collect();
         !(done_or_not_wanted(&p.behind)
             || ruled_out(&before, asks)
             || is_no_request(&p.phrase, &before, &p.behind))
+            && promise::counts(
+                voice,
+                &words(0, p.from),
+                &words(p.from, p.to + 1),
+                &words(p.to + 1, sentence.len()),
+            )
     };
     let places = places(sentence, phrases).into_iter();
     places.filter(wanted).map(|p| p.from).min()
@@ -1060,7 +1068,7 @@ fn is_named_so(b: &Block) -> bool {
 }
 
 /// Whether a line leaves the list next to it for later as a whole.
-fn lead(blocks: &[Block], i: usize, phrases: &[String]) -> Option<Lead> {
+fn lead(blocks: &[Block], i: usize, phrases: &[String], voice: Voice) -> Option<Lead> {
     let indent = |i: usize| match blocks.get(i)?.kind {
         Kind::Item(n) => Some(n),
         _ => None,
@@ -1069,7 +1077,7 @@ fn lead(blocks: &[Block], i: usize, phrases: &[String]) -> Option<Lead> {
     let chars: Vec<char> = b.text.chars().collect();
     let mut hits = sentences(&chars)
         .into_iter()
-        .filter_map(|(a, z)| hit(&chars[a..z], phrases).map(|at| (a, at, z)));
+        .filter_map(|(a, z)| hit(&chars[a..z], phrases, voice).map(|at| (a, at, z)));
     let named = is_named_so(b);
     let (from, at, to) = match hits.next_back() {
         Some(hit) => hit,
@@ -1142,7 +1150,7 @@ fn begins(text: &str, word: &str) -> bool {
 }
 
 /// Whether a text has these words. English ones have to stand alone.
-fn says(text: &str, words: &str) -> bool {
+pub fn says(text: &str, words: &str) -> bool {
     let text = text.to_lowercase();
     let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
     text.match_indices(words).any(|(at, _)| {
@@ -1153,7 +1161,7 @@ fn says(text: &str, words: &str) -> bool {
 }
 
 /// Everything in one comment that is left for later.
-pub fn find(body: &str, phrases: &[String]) -> Vec<Found> {
+pub fn find(body: &str, phrases: &[String], voice: Voice) -> Vec<Found> {
     let blocks = blocks(body, marks_off);
     // Most comments have none, and this is quick.
     let flat: String = blocks.iter().flat_map(|b| squeeze(&b.text)).collect();
@@ -1173,7 +1181,7 @@ pub fn find(body: &str, phrases: &[String]) -> Vec<Found> {
         if whole.contains_key(&i) {
             continue;
         }
-        let Some(lead) = lead(&blocks, i, phrases) else {
+        let Some(lead) = lead(&blocks, i, phrases, voice) else {
             continue;
         };
         let waits = |n: &usize| {
@@ -1224,7 +1232,7 @@ pub fn find(body: &str, phrases: &[String]) -> Vec<Found> {
             None => b.text.clone(),
         };
         let before = i.checked_sub(1).map(|n| clean(&blocks[n].text));
-        out.extend(split(&text, before, phrases));
+        out.extend(split(&text, before, phrases, voice));
     }
     for f in &mut out {
         if f.excerpt.is_empty() {
@@ -1238,11 +1246,11 @@ pub fn find(body: &str, phrases: &[String]) -> Vec<Found> {
 
 /// One for each sentence with a phrase. The sentences before it belong to it,
 /// because people say what is wrong first and that it can wait last.
-fn split(block: &str, before: Option<String>, phrases: &[String]) -> Vec<Found> {
+fn split(block: &str, before: Option<String>, phrases: &[String], voice: Voice) -> Vec<Found> {
     let chars: Vec<char> = block.chars().collect();
     let hits: Vec<(usize, usize)> = sentences(&chars)
         .into_iter()
-        .filter_map(|(a, z)| hit(&chars[a..z], phrases).map(|at| (a + at, z)))
+        .filter_map(|(a, z)| hit(&chars[a..z], phrases, voice).map(|at| (a + at, z)))
         .collect();
     let mut from = 0;
     let mut out = Vec::new();
@@ -1576,7 +1584,7 @@ fn by_itself(f: &Followup) -> (Standing, Option<String>) {
 
 /// Whether the note of 0.1.5 or older, which counted them, covers all. It was
 /// about others when it could not know one of these, because that was said
-/// later or without one of its phrases.
+/// later or without one of its phrases. It knew no promises of mine.
 fn all_done(pr: &str, all: &[Followup], local: &Local) -> bool {
     let known = |f: &Followup| {
         let said = [Some(&f.excerpt), f.about.as_ref()].into_iter().flatten();
@@ -1585,10 +1593,9 @@ fn all_done(pr: &str, all: &[Followup], local: &Local) -> bool {
         FOLLOWUP_PHRASES_0_1_5.iter().any(|p| has(p))
     };
     let covers = |d: &Done| {
-        d.count >= all.len()
-            && all
-                .iter()
-                .all(|f| f.id.is_empty() || f.at <= d.at && known(f))
+        let mut asked = all.iter().filter(|f| !f.mine);
+        d.count >= asked.clone().count()
+            && asked.all(|f| f.id.is_empty() || f.at <= d.at && known(f))
     };
     local.done.get(pr).is_some_and(covers)
 }
@@ -1604,7 +1611,7 @@ pub fn standing(pr: &Pr, f: &Followup, local: &Local) -> Standing {
         Some(m) if m.done => Standing::Done,
         // Not what made it look done. Something else may.
         Some(m) if m.but.is_some() && m.but == why => Standing::Open,
-        None if all_done(&pr.id, all(pr), local) => Standing::Done,
+        None if !f.mine && all_done(&pr.id, all(pr), local) => Standing::Done,
         _ => standing,
     }
 }
@@ -1697,7 +1704,7 @@ impl Edit {
         };
         // From now on each has a note of its own.
         if all_done(&self.pr, &self.all, l) {
-            for f in &self.all {
+            for f in self.all.iter().filter(|f| !f.mine) {
                 let entry = l.followups.entry(f.id.clone());
                 entry.or_insert(note(true, None));
             }
@@ -1769,6 +1776,7 @@ pub mod tests {
     pub fn followup(id: &str) -> Followup {
         Followup {
             author: "aki".into(),
+            mine: false,
             url: format!("https://github.com/example/web/pull/1#discussion_r{id}"),
             excerpt: "A separate PR is fine".into(),
             id: id.into(),
@@ -1786,7 +1794,7 @@ pub mod tests {
     }
 
     fn texts(body: &str) -> Vec<String> {
-        let all = find(body, &Rules::default().followup_phrases);
+        let all = find(body, &Rules::default().followup_phrases, Voice::Theirs);
         all.into_iter().map(|f| f.text).collect()
     }
 
@@ -2212,6 +2220,7 @@ pub mod tests {
         let all = find(
             "Please rename these in a separate PR:\n- `foo`\n- `bar`",
             &phrases,
+            Voice::Theirs,
         );
         let about = Some("Please rename these in a separate PR:".to_owned());
         assert_eq!((all.len(), &all[1].about), (2, &about));
@@ -2232,7 +2241,7 @@ pub mod tests {
     #[test]
     fn a_short_one_brings_what_stands_before_it() {
         let phrases = Rules::default().followup_phrases;
-        let about = |body: &str| find(body, &phrases).remove(0).about;
+        let about = |body: &str| find(body, &phrases, Voice::Theirs).remove(0).about;
         assert_eq!(
             about("The **list** is read [twice](https://example.com).\n\nA separate PR is fine."),
             Some("The list is read twice.".into())
@@ -2247,7 +2256,7 @@ pub mod tests {
     #[test]
     fn a_long_one_is_cut_around_the_phrase() {
         let body = format!("{} in a separate PR {}", "a".repeat(400), "b ".repeat(400));
-        let f = find(&body, &Rules::default().followup_phrases).remove(0);
+        let f = find(&body, &Rules::default().followup_phrases, Voice::Theirs).remove(0);
         assert!(f.excerpt.contains("separate PR"), "{}", f.excerpt);
         assert!(f.excerpt.chars().count() <= EXCERPT_CHARS + 2);
         assert!(f.text.len() > 1_000);
@@ -2288,6 +2297,11 @@ pub mod tests {
             ":",
             "/pull/9#r1",
             "all ",
+            "I'll do it in a ",
+            "対応します",
+            "はい",
+            "？",
+            "（",
         ];
         let mut seed: u64 = 7;
         for _ in 0..2_000 {
@@ -2298,9 +2312,12 @@ pub mod tests {
                 seed ^= seed << 17;
                 body.push_str(pieces[(seed % pieces.len() as u64) as usize]);
             }
-            for f in find(&body, &Rules::default().followup_phrases) {
-                assert!(!f.text.is_empty() && !f.excerpt.is_empty(), "{body:?}");
+            for voice in [Voice::Theirs, Voice::Mine, Voice::Agreed] {
+                for f in find(&body, &Rules::default().followup_phrases, voice) {
+                    assert!(!f.text.is_empty() && !f.excerpt.is_empty(), "{body:?}");
+                }
             }
+            promise::is_yes(&body);
             mentions(&body);
         }
     }
@@ -2757,6 +2774,19 @@ pub mod tests {
         assert_eq!(now(&old(2)), [Is, Is]);
         // Another one came since.
         assert_eq!(now(&old(1)), [Open, Open]);
+        // A promise was not known, so it is open and changes nothing else.
+        let mut pr = b.prs[0].clone();
+        pr.detail.as_mut().unwrap().followups[1].mine = true;
+        let mut l = old(1);
+        let each = |l: &Local| [0, 1].map(|i| standing(&pr, &all(&pr)[i], l));
+        assert_eq!(each(&l), [Is, Open]);
+        let mut other = l.clone();
+        edit(&pr, &["1"], false).apply(&mut other);
+        assert_eq!(each(&other), [Open, Open]);
+        edit(&pr, &["2"], true).apply(&mut l);
+        assert_eq!(each(&l), [Is, Is]);
+        edit(&pr, &["2"], false).apply(&mut l);
+        assert_eq!(each(&l), [Is, Open]);
         // Taking one back leaves the other as it was.
         let mut l = old(2);
         edit(&b.prs[0], &["2"], false).apply(&mut l);

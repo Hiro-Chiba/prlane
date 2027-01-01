@@ -225,6 +225,7 @@ pub const LABELS: Labels = Labels {
         ("esc", "fechar"),
     ],
     followup_open: "por fazer",
+    followup_mine: "você",
     followup_in: |pr| format!("em {pr}"),
     followup_maybe: |prs| format!("talvez em {prs}"),
 
@@ -297,7 +298,7 @@ Códigos de saída:
     cli_status_branch: "Encontrar o pull request pelo branch",
     cli_status_max_age: "Sair com 3 se os dados tiverem mais do que este número de segundos",
     cli_status_refresh: "Obter primeiro os dados do GitHub",
-    cli_followups: "Listar o que os revisores deixaram para outro pull request, sem contactar o GitHub",
+    cli_followups: "Listar o que ficou para outro pull request, sem contactar o GitHub",
     cli_followups_after: "\
 Exemplos:
   prlane followups                      O que falta, do mais antigo ao mais recente

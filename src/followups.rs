@@ -1,4 +1,4 @@
-//! `prlane followups`: what reviewers left for another pull request, for people,
+//! `prlane followups`: what was left for another pull request, for people,
 //! scripts and coding agents. Reads local files only, like `status`, and writes
 //! only notes of its own.
 
@@ -6,8 +6,8 @@ use crate::classify::PrState;
 use crate::config::Config;
 use crate::files::{Local, Paths};
 use crate::later::{self, Edit, Entry, Standing};
-use crate::model::{Pr, PrLink};
-use crate::status::{self, Age, Answer, Comment, NOTICE, SCHEMA, Saved, is_zero};
+use crate::model::{Followup, Pr, PrLink};
+use crate::status::{self, Age, Answer, Comment, NOTICE, SCHEMA, Saved, is_false, is_zero};
 use crate::store::KEEP_FOLLOWUP_SECS;
 use crate::talk::Talk;
 use crate::text::{self, Ts, iso};
@@ -63,6 +63,9 @@ struct Row<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     listed_until: Option<String>,
     author: &'a str,
+    /// Promised by the user, not asked for by somebody.
+    #[serde(skip_serializing_if = "is_false")]
+    mine: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +129,7 @@ fn row<'a>(e: &Entry<'a>, talks: &'a BTreeMap<&str, Talk>, local: &Local) -> Row
         merged_at: merged_at.map(iso),
         listed_until: later::leaves_at(pr, local, KEEP_FOLLOWUP_SECS).map(iso),
         author: &f.author,
+        mine: f.mine,
         path: f.path.as_deref(),
         line: f.line,
         at: iso(f.at),
@@ -238,6 +242,11 @@ fn render(s: &Saved, talk: impl Fn(&Pr) -> Option<Talk>, ask: &Ask, l: &Labels, 
     }
 }
 
+/// Who said it.
+pub fn who<'a>(f: &'a Followup, l: &Labels) -> &'a str {
+    if f.mine { l.followup_mine } else { &f.author }
+}
+
 /// Where it stands, in a word or two.
 pub fn state(e: &Entry, l: &Labels) -> String {
     match (e.standing, &e.what.pr) {
@@ -283,7 +292,7 @@ fn plain(all: &[Entry], counts: &Counts, l: &Labels, now: Ts) -> String {
             f.id,
             state(e, l),
             e.pr.label(),
-            f.author,
+            who(f, l),
             age,
             f.url
         ));
@@ -348,7 +357,7 @@ pub fn note(paths: &Paths, cfg: &Config, ids: &[String], done: bool, now: Ts) ->
 mod tests {
     use super::*;
     use crate::files::tests::temp;
-    use crate::model::{Followup, Mention};
+    use crate::model::Mention;
     use crate::ui_labels::choose;
     use serde_json::Value;
 
@@ -389,6 +398,27 @@ mod tests {
     fn ids(v: &Value) -> Vec<&str> {
         let all = v["followups"].as_array().unwrap().iter();
         all.map(|f| f["id"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_promise_says_whose_it_is() {
+        let now = 1_800_000_000;
+        let mut s = saved(now);
+        for f in s
+            .board
+            .prs
+            .iter_mut()
+            .flat_map(|p| &mut p.detail.as_mut().unwrap().followups)
+        {
+            f.mine = f.id == "aaaaaaaaaa";
+        }
+        let (_, v) = ask(&s, now, |_| {});
+        let all = v["followups"].as_array().unwrap().iter();
+        let mine: Vec<_> = all.map(|f| f.get("mine").is_some()).collect();
+        assert_eq!(mine, [false, false, true]);
+        let (a, _) = ask(&s, now, |a| a.json = false);
+        assert_eq!(a.out.matches("\n  aki  ").count(), 2, "{}", a.out);
+        assert_eq!(a.out.matches("\n  you  ").count(), 1, "{}", a.out);
     }
 
     #[test]

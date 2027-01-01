@@ -206,6 +206,7 @@ pub const LABELS: Labels = Labels {
         ("esc", "close"),
     ],
     followup_open: "to do",
+    followup_mine: "you",
     followup_in: |pr| format!("in {pr}"),
     followup_maybe: |prs| format!("maybe in {prs}"),
 
@@ -278,7 +279,7 @@ Exit codes:
     cli_status_branch: "Find the pull request by its branch",
     cli_status_max_age: "Exit with 3 when the data is older than this many seconds",
     cli_status_refresh: "Fetch from GitHub first",
-    cli_followups: "List what reviewers left for another pull request, without contacting GitHub",
+    cli_followups: "List what was left for another pull request, without contacting GitHub",
     cli_followups_after: "\
 Examples:
   prlane followups                      What is left, with the oldest first

@@ -3,7 +3,8 @@
 use crate::classify::{Ci, Facts, Reason};
 use crate::config::Rules;
 use crate::later::{self, Found};
-use crate::model::{Check, Detail, Followup, Note, Pr, Who};
+use crate::model::{Check, Detail, Followup, Mention, Note, Pr, Who};
+use crate::promise::{Voice, is_yes, only_confirms};
 use crate::query::{Actor, Context, RawChecks, RawDetail, Review, ReviewState, Reviewer, Thread};
 use crate::talk::{State, readable};
 use crate::text::{self, Ts, clean, excerpt};
@@ -223,26 +224,27 @@ pub fn detail(raw: &RawDetail, viewer: &str, rules: &Rules) -> Detail {
     }
 }
 
-/// What others left for another pull request: in the text of a review, on a
-/// line of the code, or in the comments below.
+/// What was left for another pull request: in the text of a review, on a line
+/// of the code, or in the comments below. Others ask for it, and I promise it.
 fn followups(raw: &RawDetail, viewer: &str, rules: &Rules) -> Vec<Followup> {
     let mut out: Vec<Followup> = Vec::new();
     let mut taken = HashSet::new();
-    let theirs = |a: &Option<Actor>| {
-        let a = a.as_ref();
-        a.is_none_or(|a| a.login != viewer && !a.is_bot())
-    };
+    let is_me = |a: &Option<Actor>| a.as_ref().is_some_and(|a| a.login == viewer);
+    // Neither mine nor those of bots.
+    let theirs = |a: &Option<Actor>| !is_me(a) && a.as_ref().is_none_or(|a| !a.is_bot());
     // Without Markdown only in old tests and on odd servers.
     let words = |body: &str, text: &str| {
         let from = if body.trim().is_empty() { text } else { body };
         readable(from)
     };
+    let find = |body: &str, voice| later::find(body, &rules.followup_phrases, voice);
     let mut add = |found: Found, author: &Option<Actor>, url: &str, at: Ts| {
         let url = clean(url);
         let id = later::id(&url, &found.text, &taken);
         taken.insert(id.clone());
         out.push(Followup {
             author: login(author).to_owned(),
+            mine: is_me(author),
             url,
             excerpt: found.excerpt,
             id,
@@ -260,27 +262,40 @@ fn followups(raw: &RawDetail, viewer: &str, rules: &Rules) -> Vec<Followup> {
         out.len() - 1
     };
     let mut places: Vec<(usize, &Thread, usize)> = Vec::new();
+    let mut asked = false;
     for r in raw.reviews.iter().flat_map(|n| &n.nodes) {
         if !theirs(&r.author) {
             continue;
         }
         let body = words(&r.body, &r.body_text);
-        for f in later::find(&body, &rules.followup_phrases) {
+        for f in find(&body, Voice::Theirs) {
+            asked = true;
             add(f, &r.author, &r.url, r.submitted_at.unwrap_or(0));
         }
     }
     for t in &raw.review_threads.nodes {
         let mut before = false;
-        for (n, c) in t.comments.nodes.iter().enumerate() {
-            if !theirs(&c.author) {
+        let all = &t.comments.nodes;
+        for (n, c) in all.iter().enumerate() {
+            let mine = is_me(&c.author);
+            // Mine is the answer to what was asked there before.
+            if !(theirs(&c.author) || mine && !before) {
                 continue;
             }
             let body = words(&c.body, &c.body_text);
-            let found = later::find(&body, &rules.followup_phrases);
+            let voice = if mine {
+                let answer = all[n + 1..].iter().find(|a| theirs(&a.author));
+                let yes = answer.is_some_and(|a| is_yes(&words(&a.body, &a.body_text)));
+                if yes { Voice::Agreed } else { Voice::Mine }
+            } else {
+                Voice::Theirs
+            };
+            let found = find(&body, voice);
             // Said again, as in "yes, a separate PR is fine".
             let again = |f: &Found| before && later::only_agrees(&f.text, &rules.followup_phrases);
             let found: Vec<Found> = found.into_iter().filter(|f| !again(f)).collect();
             before |= !found.is_empty();
+            asked |= before;
             for mut f in found {
                 let root = &t.comments.nodes[0];
                 if n > 0 && f.about.is_none() && later::is_bare(&f.text) {
@@ -293,9 +308,30 @@ fn followups(raw: &RawDetail, viewer: &str, rules: &Rules) -> Vec<Followup> {
     }
     for c in raw.comments.nodes.iter().filter(|c| theirs(&c.author)) {
         let body = words(&c.body, &c.body_text);
-        for f in later::find(&body, &rules.followup_phrases) {
+        for f in find(&body, Voice::Theirs) {
+            asked = true;
             add(f, &c.author, &c.url, c.created_at);
         }
+    }
+    let reviews = raw.reviews.iter().flat_map(|n| &n.nodes);
+    let reviews = reviews.map(|r| (&r.author, &r.url, &r.body, &r.body_text, r.submitted_at));
+    let below = raw.comments.nodes.iter();
+    let below = below.map(|c| (&c.author, &c.url, &c.body, &c.body_text, Some(c.created_at)));
+    let mut own: Vec<(usize, Vec<Mention>)> = Vec::new();
+    for (author, url, body, text, at) in reviews.chain(below).filter(|c| is_me(c.0)) {
+        // A review that was not sent yet has no time.
+        let Some(at) = at else { continue };
+        let body = words(body, text);
+        for f in find(&body, Voice::Mine) {
+            // "Thanks, I'll do that in a separate PR" is about what was asked.
+            if !(asked && only_confirms(&f.text, &rules.followup_phrases)) {
+                own.push((add(f, author, url, at), later::mentions(&body)));
+            }
+        }
+    }
+    // Often the number is added to the same comment later.
+    for (i, answers) in own {
+        out[i].answers = answers;
     }
     for &(i, t, n) in &places {
         let f = &mut out[i];
@@ -303,11 +339,13 @@ fn followups(raw: &RawDetail, viewer: &str, rules: &Rules) -> Vec<Followup> {
         f.path = Some(t.path.clone());
         f.line = t.line;
         f.resolved = Some(t.is_resolved);
-        let after = t.comments.nodes.iter().skip(n + 1);
+        let after = t.comments.nodes.iter().skip(n + usize::from(!f.mine));
         for c in after.filter(|c| c.author.as_ref().is_some_and(|a| a.login == viewer)) {
             f.answers
                 .extend(later::mentions(&words(&c.body, &c.body_text)));
         }
+    }
+    for f in &mut out {
         for m in &mut f.answers {
             m.place = None;
         }
@@ -802,17 +840,17 @@ pub mod tests {
             "別 pr で",
             "別プルリクで",
         ] {
-            assert_eq!(later::find(hit, &p).len(), 1, "{hit}");
+            assert_eq!(later::find(hit, &p, Voice::Theirs).len(), 1, "{hit}");
         }
         for miss in ["この別名PRは", "LGTM", "別の画面で確認"] {
-            assert!(later::find(miss, &p).is_empty(), "{miss}");
+            assert!(later::find(miss, &p, Voice::Theirs).is_empty(), "{miss}");
         }
         let d = digest(json!({
-            "reviews": {"nodes": [review("aki", "APPROVED", 11, "LGTM。検索は別PRで"), review("me", "COMMENTED", 11, "別PRでやります")]},
+            "reviews": {"nodes": [review("aki", "APPROVED", 11, "LGTM。検索は別PRで"), review("me", "COMMENTED", 11, "はい、別PRでやります")]},
             "reviewThreads": {"totalCount": 2, "nodes": [
                 thread(false, &[("aki", "命名は別PRで")]), thread(true, &[("aki", "別PRで")])]}
         }));
-        // Resolving a thread does not do the work, and mine are not asked of me.
+        // Resolving a thread does not do the work, and mine is the answer.
         assert_eq!(d.followups.len(), 3);
         let resolved: Vec<_> = d.followups.iter().map(|f| f.resolved).collect();
         assert_eq!(resolved, [None, Some(false), Some(true)]);
@@ -865,6 +903,85 @@ pub mod tests {
             (None, None)
         );
         assert_eq!(d.mentions.len(), 2);
+    }
+
+    #[test]
+    fn what_i_promise_counts_once() {
+        let nodes = |comments: &[(&str, &str)]| -> Vec<serde_json::Value> {
+            let one = |(i, (who, body)): (usize, &(&str, &str))| {
+                json!({"body": body, "bodyText": "", "url": format!("u{i}"),
+                "createdAt": "2026-01-11T00:00:00Z", "author": user(who)})
+            };
+            comments.iter().enumerate().map(one).collect()
+        };
+        let said = |d: Detail| -> Vec<(bool, String, Option<String>)> {
+            let all = d.followups.into_iter();
+            all.map(|f| (f.mine, f.excerpt, f.about)).collect()
+        };
+        let thread = |comments: &[(&str, &str)]| {
+            let t = json!({"isResolved": true, "path": "a.ts", "line": 3,
+                "comments": {"nodes": nodes(comments)}});
+            said(digest(
+                json!({"reviewThreads": {"totalCount": 1, "nodes": [t]}}),
+            ))
+        };
+        let mine = |text: &str| vec![(true, text.to_owned(), Some("二回読んでいます".to_owned()))];
+        let root = ("aki", "二回読んでいます");
+        let will = ("me", "別PRで対応します");
+        assert_eq!(thread(&[root, will]), mine(will.1));
+        let thanks = ("aki", "ありがとうございます、別PRで大丈夫です");
+        assert_eq!(thread(&[root, will, thanks, will]), mine(will.1));
+        // They asked for it, so that is the one.
+        let please = ("aki", "別PRで直してください");
+        assert_eq!(
+            thread(&[please, will]),
+            [(false, please.1.to_owned(), None)]
+        );
+        // A question counts with a yes, and not twice when that says it all.
+        let may = ("me", "別PRでもいいですか？");
+        assert_eq!(thread(&[root, may]), []);
+        assert_eq!(thread(&[root, may, ("aki", "はい")]), mine(may.1));
+        assert_eq!(
+            thread(&[root, may, ("me", "急ぎません"), ("aki", "はい")]),
+            mine(may.1)
+        );
+        assert_eq!(thread(&[root, may, ("aki", "このPRでお願いします")]), []);
+        assert_eq!(thread(&[root, may, ("aki", "いいえ"), ("aki", "はい")]), []);
+        let full = thread(&[root, may, ("aki", "はい、別PRで大丈夫です")]);
+        assert_eq!((full.len(), full[0].0), (1, false));
+        // Below, and in a review of my own.
+        let below = |reviews: serde_json::Value, comments: &[(&str, &str)]| {
+            said(digest(
+                json!({"reviews": {"nodes": reviews}, "comments": {"nodes": nodes(comments)}}),
+            ))
+        };
+        let asks = json!([review("aki", "APPROVED", 11, "命名は別PRで大丈夫です")]);
+        assert_eq!(below(asks.clone(), &[will]).len(), 1);
+        let more = ("me", "テストの追加も別PRで対応します");
+        assert_eq!(below(asks, &[more]).len(), 2);
+        assert_eq!(below(json!([]), &[will]).len(), 1);
+        let own = json!([review("me", "COMMENTED", 11, "ここは別PRで直します")]);
+        assert!(below(own.clone(), &[])[0].0);
+        let mut draft = own;
+        draft[0]["submittedAt"] = json!(null);
+        assert_eq!(below(draft, &[]), []);
+        // "Thanks" below for what was asked in a thread.
+        let t = json!({"isResolved": true, "path": "a.ts", "line": 3,
+            "comments": {"nodes": nodes(&[please])}});
+        let d = digest(json!({"comments": {"nodes": nodes(&[will])},
+            "reviewThreads": {"totalCount": 1, "nodes": [t]}}));
+        assert_eq!(said(d).len(), 1);
+        // The number that was added to the comment later.
+        let edited = ("me", "別PRで対応します。\n\n追記: #34");
+        let numbers = |d: Detail| d.followups[0].answers.iter().map(|m| m.number).sum::<u32>();
+        let t = json!({"isResolved": true, "path": "a.ts", "line": 3,
+            "comments": {"nodes": nodes(&[root, edited])}});
+        let d = digest(json!({"reviewThreads": {"totalCount": 1, "nodes": [t]}}));
+        assert_eq!(numbers(d), 34);
+        let d = digest(json!({"comments": {"nodes": nodes(&[edited])}}));
+        assert_eq!(numbers(d), 34);
+        // Without an answer that belongs to it, a question stays one.
+        assert_eq!(below(json!([]), &[may, ("aki", "はい")]), []);
     }
 
     #[test]

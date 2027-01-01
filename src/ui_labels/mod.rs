@@ -139,6 +139,8 @@ pub struct Labels {
     pub followups_footer: &'static [(&'static str, &'static str)],
     /// Where one stands. What is done says `done`.
     pub followup_open: &'static str,
+    /// Stands where the name of the author would.
+    pub followup_mine: &'static str,
     pub followup_in: fn(&str) -> String,
     /// These pull requests name the one it was said on.
     pub followup_maybe: fn(&str) -> String,
@@ -470,7 +472,7 @@ mod tests {
                 }
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 // Sample data and default search phrases are data, not labels.
-                if ["demo.rs", "config.rs", "later.rs"].contains(&name.as_str()) {
+                if ["demo.rs", "config.rs", "later.rs", "promise.rs"].contains(&name.as_str()) {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();

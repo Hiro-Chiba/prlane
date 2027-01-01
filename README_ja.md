@@ -59,7 +59,7 @@ prlane conflicts       # 競合するブランチを、pushする前に見つけ
 | `a` | 所属組織のみ・すべての表示を切り替える |
 | `x` / `u` | リポジトリを除外・元に戻す |
 | `p` / `d` | 保留にする・後続対応を完了にする |
-| `f` | 「別PRで」と言われたものの一覧 |
+| `f` | 別のPRに回したものの一覧 |
 | `b` | 自分のブランチどうしの競合を見る |
 | `?` | すべてのキー |
 | `q` | 終了 |
@@ -78,7 +78,7 @@ prlane conflicts       # 競合するブランチを、pushする前に見つけ
 prlane status --json                       # 開いているPRと、次にやること
 prlane status --json web-app#142           # 1つのPRと、未返信の指摘の全文
 prlane status --json --column needs_work   # 1つのレーン
-prlane followups --json                    # レビューで別のPRに回されたもの
+prlane followups --json                    # 別のPRに回したもの
 ```
 
 `prlane conflicts --json HEAD`は、今のブランチが、マージ先や自分のほかのブランチと競合するかを調べます。使うのは手元のgitだけで、リポジトリの中は何も変えません。[詳しい説明](docs/usage_ja.md#ブランチどうしの競合)。

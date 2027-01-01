@@ -1133,7 +1133,10 @@ fn all_followups(app: &App, w: usize, ascii: bool, now: Ts) -> (Vec<Linked>, Vec
         if let Some(about) = &e.what.about {
             say(about, muted);
         }
-        say(&format!("{}: {}", e.what.author, e.what.excerpt), style);
+        say(
+            &format!("{}: {}", followups::who(e.what, l), e.what.excerpt),
+            style,
+        );
         if let Some(maybe) = followups::maybe_line(&e, l) {
             say(&maybe, muted);
         }
@@ -1344,7 +1347,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<Anchor>) {
                 followup: Some(f.id.clone()),
                 ..here(out.len())
             });
-            let head = format!("{}{SEP}{}", f.author, followups::state(e, l));
+            let head = format!("{}{SEP}{}", followups::who(f, l), followups::state(e, l));
             for s in wrap(&head, w) {
                 out.push((vec![(s, link)], Some(f.url.clone())));
             }

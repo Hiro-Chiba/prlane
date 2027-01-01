@@ -75,7 +75,7 @@ pub fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
-fn is_false(b: &bool) -> bool {
+pub fn is_false(b: &bool) -> bool {
     !*b
 }
 
@@ -251,6 +251,8 @@ struct Later<'a> {
     id: &'a str,
     state: Standing,
     author: &'a str,
+    #[serde(skip_serializing_if = "is_false")]
+    mine: bool,
     url: &'a str,
     text_untrusted: &'a str,
 }
@@ -336,6 +338,7 @@ fn row<'a>(pr: &'a Pr, local: &'a Local, one: Option<(Option<&'a Talk>, bool)>) 
                         id: &f.id,
                         state: later::standing(pr, f, local),
                         author: &f.author,
+                        mine: f.mine,
                         url: &f.url,
                         text_untrusted: &f.excerpt,
                     })
@@ -618,7 +621,9 @@ fn plain(
                 for f in &d.followups {
                     out.push_str(&format!(
                         "  - {}  {}  {}\n",
-                        l.detail_followups, f.author, f.excerpt
+                        l.detail_followups,
+                        crate::followups::who(f, l),
+                        f.excerpt
                     ));
                 }
             }

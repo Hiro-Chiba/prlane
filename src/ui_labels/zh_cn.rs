@@ -193,6 +193,7 @@ pub const LABELS: Labels = Labels {
         ("esc", "关闭"),
     ],
     followup_open: "待处理",
+    followup_mine: "你",
     followup_in: |pr| format!("在 {pr} 中处理"),
     followup_maybe: |prs| format!("可能在 {prs} 中处理"),
 
@@ -261,7 +262,7 @@ pub const LABELS: Labels = Labels {
     cli_status_branch: "按分支查找拉取请求",
     cli_status_max_age: "数据比此秒数更旧时，以退出代码 3 退出",
     cli_status_refresh: "先从 GitHub 获取",
-    cli_followups: "列出审查者留给其他拉取请求的事项，不连接 GitHub",
+    cli_followups: "列出留给其他拉取请求的事项，不连接 GitHub",
     cli_followups_after: "\
 示例:
   prlane followups                      剩余事项，最早的在前

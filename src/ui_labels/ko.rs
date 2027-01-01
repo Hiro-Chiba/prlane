@@ -197,6 +197,7 @@ pub const LABELS: Labels = Labels {
         ("esc", "닫기"),
     ],
     followup_open: "할 일",
+    followup_mine: "나",
     followup_in: |pr| format!("{pr}에서 처리 중"),
     followup_maybe: |prs| format!("{prs}에서 처리했을 수 있음"),
 
@@ -268,7 +269,7 @@ pub const LABELS: Labels = Labels {
     cli_status_branch: "브랜치로 PR 찾기",
     cli_status_max_age: "데이터가 이 초 수보다 오래되면 종료 코드 3으로 끝냄",
     cli_status_refresh: "먼저 GitHub에서 가져오기",
-    cli_followups: "리뷰어가 다른 PR로 미룬 작업 목록 출력(GitHub에 연결하지 않음)",
+    cli_followups: "다른 PR로 미룬 작업 목록 출력(GitHub에 연결하지 않음)",
     cli_followups_after: "\
 예:
   prlane followups                      남은 작업을 오래된 순으로 표시
