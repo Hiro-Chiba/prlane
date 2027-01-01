@@ -106,8 +106,8 @@ impl Store {
                 b.prs.push(p);
             }
         }
-        // Open ones come first.
-        aside.sort_by_key(|a| Reverse(a.pr.merged_at.unwrap_or(Ts::MAX)));
+        // A list still has the open ones, so they go first when there are too many.
+        aside.sort_by_key(|a| (a.pr.state == PrState::Open, Reverse(a.pr.merged_at)));
         aside.truncate(MAX_KEPT);
         b.aside = aside;
     }
@@ -633,11 +633,13 @@ pub mod tests {
                 };
                 load(&mut s, light(i, merged), homework);
             }
+            load(&mut s, light(9_000, |_| {}), approved());
             let none = Scope {
                 exclude: vec!["example/web".into()],
                 ..Scope::default()
             };
             s.limit(&none);
+            // A list would bring back an open one, so it is the first to go.
             assert_eq!((s.board.prs.len(), s.board.aside.len()), (0, MAX_KEPT));
             let first = s.board.aside.iter().map(|a| a.pr.number).min();
             assert_eq!(first, Some((n - MAX_KEPT + 1) as u32));
@@ -664,6 +666,21 @@ pub mod tests {
                 assert!(s.board.prs.is_empty(), "nothing was left for later");
             }
         }
+    }
+
+    /// GitHub gave up on it, so nobody knows yet what the approval says.
+    #[test]
+    fn one_merged_that_cannot_be_read_waits_too() {
+        let at = crate::text::parse_ts("2026-01-05T00:00:00Z").unwrap();
+        let mut s = store();
+        load(&mut s, light(1, |_| {}), approved());
+        s.apply_light(light(1, |v| {
+            v["state"] = json!("MERGED");
+            v["mergedAt"] = json!("2026-01-05T00:00:00Z");
+        }));
+        s.detail_failed("PR_1", at + 3 * DAY);
+        s.refile(at + 3 * DAY);
+        assert!(s.get("PR_1").is_some());
     }
 
     /// What 0.1.5 saved is read, and those with follow-ups are asked for again,

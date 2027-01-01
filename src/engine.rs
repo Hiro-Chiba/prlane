@@ -1383,12 +1383,19 @@ pub mod tests {
         let scope = Scope::default();
         let elsewhere = Store::new("ghe.example.com", Some(e.board().clone()), &scope);
         assert!(elsewhere.board.prs.is_empty() && elsewhere.board.viewer.is_empty());
+        // The same name there is another account.
+        let mut elsewhere = elsewhere;
+        elsewhere.set_viewer(&me);
+        elsewhere.limit(&scope);
+        assert!(elsewhere.board.prs.is_empty());
         e.store = Store::new("github.com", Some(elsewhere.board), &scope);
         assert!(e.board().prs.is_empty(), "nobody knows yet who it is");
         e.refresh();
         settle(&mut e, T0 + 60);
         assert_eq!(e.board().viewer, me);
         assert_eq!(numbers(&e), [1, 3]);
+        // Read again at once, not with the next hour.
+        assert!(e.board().prs.iter().all(|p| p.detail_at == T0 + 60));
     }
 
     /// Without single sign-on, GitHub shows nothing for a while.
