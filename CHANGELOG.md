@@ -6,7 +6,21 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 
 ### Added
 
+- `f` lists what reviewers left for another pull request, with the oldest first, and whether it is open, has a pull request, or is done. It follows by itself when the description of your pull request links to the comment.
+- `prlane followups` prints the same for scripts and coding agents, from the saved board. `followups done ID` and `followups reopen ID` settle single ones, as `d` does in the list and in the details.
+- In `status --json`, the comments in `followup_comments` have an `id` and a `state`.
 - `prlane conflicts`, and `b` on the board, find branches of yours that will conflict with each other or with their base, before you push them. The local git tries the merges. Your files, index, and branches stay as they are, and GitHub is not asked. `--json` is for coding agents, `HEAD` limits it to the current branch, and `--others` adds the open pull requests of other people for 1 point per 100. It needs git 2.39 or newer.
+
+### Changed
+
+- Many more ways to say "in another pull request" are known, in English and Japanese. A list under such a line counts as one follow-up each, and quotes, code, and phrases such as "no need for a separate PR" no longer count. Phrases of your own in `followup_phrases` stay as they are.
+- A thread that was resolved before the merge still counts as a follow-up.
+- A follow-up that is not done no longer disappears 14 days after the merge. Its card leaves the lane then, and the list keeps it. It also comes back with a repository that was excluded, or with an account that was changed for a while.
+- Pull requests that were merged on an earlier day are looked at once an hour instead of every ten minutes, and after 14 days once a day.
+
+### Fixed
+
+- Follow-ups in an approval that came shortly before a merge are no longer lost when prlane was closed at that time, or when the pull request had more than 30 threads.
 
 ## [0.1.5] - 2026-12-27
 

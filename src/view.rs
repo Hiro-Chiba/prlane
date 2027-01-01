@@ -5,7 +5,9 @@
 
 use crate::classify::{Column, PrState, Reason};
 use crate::files::Local;
+use crate::later;
 use crate::model::{Board, Pr};
+use crate::store::KEEP_FOLLOWUP_SECS;
 use crate::text::{Ts, day_start};
 
 /// Positions in `board.prs`, by column.
@@ -15,7 +17,7 @@ pub fn columns(board: &Board, local: &Local, now: Ts) -> Columns {
     let mut out = Columns::default();
     for (i, pr) in board.prs.iter().enumerate() {
         if let Some(c) = pr.column
-            && (c != Column::Merged || merged_today(pr, now) || open_followups(pr, local) > 0)
+            && (c != Column::Merged || merged_today(pr, now) || recent(pr, local, now))
         {
             out[c.index()].push(i);
         }
@@ -45,6 +47,13 @@ pub fn merged_today(pr: &Pr, now: Ts) -> bool {
     pr.state == PrState::Merged && pr.merged_at.is_some_and(|at| at >= day_start(now))
 }
 
+/// Merged on an earlier day, with something left to do. After two weeks only
+/// the list of follow-ups has it, or the lane would fill up.
+fn recent(pr: &Pr, local: &Local, now: Ts) -> bool {
+    let at = pr.merged_at.unwrap_or(now);
+    at >= now - KEEP_FOLLOWUP_SECS && open_followups(pr, local) > 0
+}
+
 /// Why this pull request is parked, if it is. Empty when no reason was given.
 pub fn hold<'a>(pr: &'a Pr, local: &'a Local) -> Option<&'a str> {
     if pr.state != PrState::Open {
@@ -57,13 +66,9 @@ pub fn hold<'a>(pr: &'a Pr, local: &'a Local) -> Option<&'a str> {
         .or_else(|| pr.detail.as_ref()?.hold_label.as_deref())
 }
 
-/// Follow-ups that nobody has marked as dealt with.
+/// Follow-ups that are not dealt with yet.
 pub fn open_followups(pr: &Pr, local: &Local) -> usize {
-    let n = pr.detail.as_ref().map_or(0, |d| d.followups.len());
-    match local.done.get(&pr.id) {
-        Some(d) if d.count >= n => 0,
-        _ => n,
-    }
+    later::left(pr, local).0
 }
 
 #[cfg(test)]

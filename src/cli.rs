@@ -2,6 +2,7 @@ use crate::classify::Column;
 use crate::client::Github;
 use crate::config::{Config, Density};
 use crate::files::Paths;
+use crate::followups;
 use crate::runner::{self, Runner, Update};
 use crate::status::{self, Answer, Ask};
 use crate::ui_labels::{self, Labels};
@@ -29,6 +30,19 @@ fn command(l: &'static Labels) -> Command {
             .action(ArgAction::Append)
             .help(help)
     };
+    let json = Arg::new("json")
+        .long("json")
+        .action(ArgAction::SetTrue)
+        .help(l.cli_status_json);
+    let max_age = Arg::new("max-age")
+        .long("max-age")
+        .value_name("SECONDS")
+        .value_parser(value_parser!(i64).range(0..))
+        .help(l.cli_status_max_age);
+    let refresh = Arg::new("refresh")
+        .long("refresh")
+        .action(ArgAction::SetTrue)
+        .help(l.cli_status_refresh);
     Command::new("prlane")
         .version(env!("CARGO_PKG_VERSION"))
         .about(l.cli_about)
@@ -65,26 +79,9 @@ fn command(l: &'static Labels) -> Command {
                         .help(l.cli_status_history),
                 )
                 .group(ArgGroup::new("one").args(["target", "branch"]))
-                .arg(
-                    Arg::new("json")
-                        .long("json")
-                        .action(ArgAction::SetTrue)
-                        .help(l.cli_status_json),
-                )
-                .arg(
-                    Arg::new("max-age")
-                        .long("max-age")
-                        .value_name("SECONDS")
-                        .value_parser(value_parser!(i64).range(0..))
-                        .help(l.cli_status_max_age),
-                )
-                .arg(
-                    Arg::new("refresh")
-                        .long("refresh")
-                        .action(ArgAction::SetTrue)
-                        .help(l.cli_status_refresh),
-                ),
+                .args([json.clone(), max_age.clone(), refresh.clone()]),
         )
+        .subcommand(followups_command(l, [json, max_age, refresh]))
         .subcommand(
             Command::new("conflicts")
                 .about(l.cli_conflicts)
@@ -162,6 +159,33 @@ fn command(l: &'static Labels) -> Command {
         )
 }
 
+fn followups_command(l: &'static Labels, usual: [Arg; 3]) -> Command {
+    let ids = Arg::new("id")
+        .value_name("ID")
+        .required(true)
+        .action(ArgAction::Append)
+        .help(l.cli_followups_id);
+    let note = |name: &'static str, about| Command::new(name).about(about).arg(ids.clone());
+    Command::new("followups")
+        .about(l.cli_followups)
+        .after_help(l.cli_followups_after)
+        .args_conflicts_with_subcommands(true)
+        .arg(
+            Arg::new("target")
+                .value_name("ID|PR")
+                .help(l.cli_followups_target),
+        )
+        .arg(
+            Arg::new("all")
+                .long("all")
+                .action(ArgAction::SetTrue)
+                .help(l.cli_followups_all),
+        )
+        .args(usual)
+        .subcommand(note("done", l.cli_followups_done))
+        .subcommand(note("reopen", l.cli_followups_reopen))
+}
+
 pub fn main() -> ExitCode {
     // Help text needs a language before any setting is known to be valid.
     let m = command(ui_labels::choose(None)).get_matches();
@@ -176,6 +200,7 @@ pub fn main() -> ExitCode {
     let l = cfg.labels();
     let result = match m.subcommand() {
         Some(("status", a)) => return status(&paths, &cfg, a),
+        Some(("followups", a)) => return followups(&paths, &cfg, a),
         Some(("conflicts", a)) => match conflicts(&paths, &cfg, a) {
             Ok(r) => return finish(r),
             Err(e) => Err(e),
@@ -212,7 +237,8 @@ fn print(s: &str) {
     let _ = out.write_all(s.as_bytes()).and_then(|()| out.flush());
 }
 
-fn status(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
+/// Asks GitHub first when `--refresh` is there.
+fn refresh(paths: &Paths, cfg: &Config, a: &ArgMatches) {
     let l = cfg.labels();
     if a.get_flag("refresh") {
         let done = cfg
@@ -223,6 +249,10 @@ fn status(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
             let _ = writeln!(std::io::stderr(), "prlane: {e}");
         }
     }
+}
+
+fn status(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
+    refresh(paths, cfg, a);
     let ask = Ask {
         target: a.get_one::<String>("target").cloned(),
         branch: a.get_one::<String>("branch").cloned(),
@@ -234,6 +264,22 @@ fn status(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
         max_age: a.get_one::<i64>("max-age").copied(),
     };
     finish(status::answer(paths, cfg, &ask, text::now()))
+}
+
+fn followups(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
+    if let Some((what, a)) = a.subcommand() {
+        let ids: Vec<String> = a.get_many("id").into_iter().flatten().cloned().collect();
+        let done = what == "done";
+        return finish(followups::note(paths, cfg, &ids, done, text::now()));
+    }
+    refresh(paths, cfg, a);
+    let ask = followups::Ask {
+        target: a.get_one::<String>("target").cloned(),
+        all: a.get_flag("all"),
+        json: a.get_flag("json"),
+        max_age: a.get_one::<i64>("max-age").copied(),
+    };
+    finish(followups::answer(paths, cfg, &ask, text::now()))
 }
 
 fn conflicts(paths: &Paths, cfg: &Config, a: &ArgMatches) -> Result<Answer, String> {

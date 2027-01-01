@@ -35,8 +35,12 @@ pub struct Local {
     pub version: u32,
     /// Pull requests parked by hand, by id.
     pub holds: BTreeMap<String, Hold>,
-    /// Follow-ups marked as dealt with, by id.
+    /// All follow-ups of a pull request marked as dealt with, by its id. Only
+    /// written up to 0.1.5.
     pub done: BTreeMap<String, Done>,
+    /// The same for a single one, by the id of the follow-up.
+    #[serde(default)]
+    pub followups: BTreeMap<String, Mark>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -49,6 +53,18 @@ pub struct Hold {
 pub struct Done {
     /// How many there were. A later comment brings the card back.
     pub count: usize,
+    pub at: Ts,
+}
+
+/// Whether a follow-up is done, against what GitHub tells.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mark {
+    /// The pull request it is on.
+    pub pr: String,
+    pub done: bool,
+    /// What made it look done or begun, and did not do it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub but: Option<String>,
     pub at: Ts,
 }
 
@@ -204,11 +220,15 @@ impl Paths {
         l.version = FILE_VERSION;
         let known: Vec<String> = self
             .load_board()
-            .map(|b| b.prs.into_iter().map(|p| p.id).collect())
+            .map(|b| {
+                let aside = b.aside.into_iter().map(|a| a.pr);
+                b.prs.into_iter().chain(aside).map(|p| p.id).collect()
+            })
             .unwrap_or_default();
         let keep = |id: &String, at: Ts| known.contains(id) || now - at < KEEP_LOCAL_SECS;
         l.holds.retain(|id, h| keep(id, h.at));
         l.done.retain(|id, d| keep(id, d.at));
+        l.followups.retain(|_, m| keep(&m.pr, m.at));
         write_atomically(&self.file("local.json"), &serde_json::to_vec(&l)?)?;
         Ok(l)
     }
@@ -382,6 +402,47 @@ pub mod tests {
         assert_eq!(mode(&p.file("board.json")), 0o600);
         assert_eq!(mode(p.data_dir()), 0o700);
         assert_eq!(fs::read_dir(p.data_dir()).unwrap().count(), 1);
+    }
+
+    /// Those on a pull request of the board stay for as long as it does.
+    #[test]
+    fn notes_on_followups_leave_with_their_pull_request() {
+        let p = temp("marks");
+        let l = crate::ui_labels::choose(Some("en"));
+        let (mut b, _) = crate::demo::board(crate::text::now(), l);
+        let aside = b.prs.pop().unwrap();
+        b.aside = vec![crate::model::Aside {
+            host: String::new(),
+            viewer: String::new(),
+            pr: aside.clone(),
+        }];
+        p.save_board(&b).unwrap();
+        let mark = |pr: &str| Mark {
+            pr: pr.into(),
+            but: None,
+            done: true,
+            at: 100,
+        };
+        p.edit_local(100, |l| {
+            l.followups.insert("here".into(), mark(&b.prs[0].id));
+            l.followups.insert("aside".into(), mark(&aside.id));
+            l.followups.insert("gone".into(), mark("gone"));
+        })
+        .unwrap();
+        let left = |now| p.edit_local(now, |_| {}).unwrap().followups.len();
+        assert_eq!(left(99 + KEEP_LOCAL_SECS), 3);
+        assert_eq!(left(100 + KEEP_LOCAL_SECS), 2);
+        assert!(p.load_local().followups.contains_key("here"));
+    }
+
+    /// The notes of 0.1.5 have no word about single follow-ups.
+    #[test]
+    fn older_notes_are_read() {
+        let p = temp("older-notes");
+        p.prepare().unwrap();
+        let old = r#"{"version":2,"holds":{},"done":{"a":{"count":2,"at":5}}}"#;
+        fs::write(p.file("local.json"), old).unwrap();
+        assert_eq!(p.load_local().done["a"].count, 2);
     }
 
     #[test]

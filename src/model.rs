@@ -36,6 +36,56 @@ pub struct Followup {
     pub author: String,
     pub url: String,
     pub excerpt: String,
+    /// Names it in the notes and on the command line. Empty in files of 0.1.5.
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub at: Ts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// What came before it, when it says little by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// Whether its thread is resolved. `None` outside of threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<bool>,
+    /// The thread was still open when the pull request was merged already.
+    #[serde(default)]
+    pub open_after_merge: bool,
+    /// Pull requests named in my answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<Mention>,
+    /// Its thread has more than one, so an answer does not tell which it is
+    /// about.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub several: bool,
+    /// The one of mine that takes care of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PrLink>,
+    /// Since when GitHub says that it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_at: Option<Ts>,
+}
+
+/// A pull request or issue that a text names.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Mention {
+    /// Empty for the repository it was written in.
+    pub repo: String,
+    pub number: u32,
+    /// The comment it links to, such as `discussion_r12`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+}
+
+/// One of my pull requests, and what became of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PrLink {
+    pub repo: String,
+    pub number: u32,
+    pub state: Option<PrState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -58,11 +108,23 @@ pub struct Detail {
     pub threads_truncated: bool,
     pub comments: Vec<Note>,
     pub followups: Vec<Followup>,
+    /// Too many to keep.
+    #[serde(default)]
+    pub followups_left_out: usize,
+    /// Mine that name this one without saying which follow-up they do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub maybe: Vec<PrLink>,
+    /// What the description names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<Mention>,
     /// A label that puts it on hold.
     pub hold_label: Option<String>,
     /// The details could not be read, so only the list was used.
     #[serde(default)]
     pub missing: bool,
+    /// A merged one of which something is still to be read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -127,6 +189,14 @@ impl Pr {
     }
 }
 
+/// A pull request that waits until its repository or account is back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Aside {
+    pub host: String,
+    pub viewer: String,
+    pub pr: Pr,
+}
+
 /// One state of the board. Saved only when something in it changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Board {
@@ -142,6 +212,10 @@ pub struct Board {
     pub month_merged_organizations: Option<u32>,
     pub month_start: Ts,
     pub prs: Vec<Pr>,
+    /// Those that nobody may see right now. A list of GitHub would not bring
+    /// back the ones that are merged by then, nor what is left to do on them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside: Vec<Aside>,
     /// Pull requests not shown yet because their details are missing.
     pub loading: usize,
 }

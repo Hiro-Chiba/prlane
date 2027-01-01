@@ -73,6 +73,7 @@ pub const LABELS: Labels = Labels {
     on_hold: "搁置",
     on_hold_for: |why| format!("搁置: {why}"),
     followups: |n| format!("{n} 项后续事项"),
+    followups_in_pr: |n| format!("{n} 项后续事项(已有 PR)"),
 
     short: Short {
         ci_failed: "CI 失败",
@@ -94,6 +95,7 @@ pub const LABELS: Labels = Labels {
         no_review_needed: "CI 通过",
         no_review_no_ci: "无 CI",
         followups: |n| format!("后续{n}项"),
+        has_pr: "已有PR",
     },
 
     // The comments are what people type, so they keep the full-width question
@@ -142,6 +144,7 @@ pub const LABELS: Labels = Labels {
         ("n N", "下一条或上一条评论，按 o 打开"),
         ("p", "搁置，或取消搁置"),
         ("d", "将后续事项标为完成，或标回未完成"),
+        ("f", "全部后续事项"),
         ("a", "仅所属组织的仓库，或全部仓库"),
         ("x", "排除此仓库"),
         ("u", "撤销上一次排除"),
@@ -181,6 +184,18 @@ pub const LABELS: Labels = Labels {
     detail_done: ("d", "将后续事项标为完成"),
     detail_undo: ("d", "将后续事项标回未完成"),
 
+    followups_empty: "没有后续事项",
+    followups_footer: &[
+        ("jk", "选择"),
+        ("d", "标为完成或未完成"),
+        ("o", "打开"),
+        ("enter", "详情"),
+        ("esc", "关闭"),
+    ],
+    followup_open: "待处理",
+    followup_in: |pr| format!("在 {pr} 中处理"),
+    followup_maybe: |prs| format!("可能在 {prs} 中处理"),
+
     repos_title: "要排除的仓库",
     repos_empty: "还没有仓库",
     repos_footer: &[("jk", "移动"), ("space", "排除或取消排除"), ("esc", "关闭")],
@@ -195,6 +210,8 @@ pub const LABELS: Labels = Labels {
     followup_done: |pr| format!("已将 {pr} 的后续事项标为完成"),
     followup_undone: |pr| format!("已将 {pr} 的后续事项标回未完成"),
     no_followups: "此拉取请求没有后续事项",
+    one_followup_done: |pr| format!("已将 {pr} 的 1 项后续事项标为完成"),
+    one_followup_undone: |pr| format!("已将 {pr} 的 1 项后续事项标回未完成"),
     done: "已完成",
     cannot_open: |url| format!("无法打开浏览器: {url}"),
     cannot_save: |why| format!("无法保存: {why}"),
@@ -244,6 +261,19 @@ pub const LABELS: Labels = Labels {
     cli_status_branch: "按分支查找拉取请求",
     cli_status_max_age: "数据比此秒数更旧时，以退出代码 3 退出",
     cli_status_refresh: "先从 GitHub 获取",
+    cli_followups: "列出审查者留给其他拉取请求的事项，不连接 GitHub",
+    cli_followups_after: "\
+示例:
+  prlane followups                      剩余事项，最早的在前
+  prlane followups --json web-app#142   单个拉取请求的事项，附完整评论
+  prlane followups done 3f0c2a91be      将一项标为完成
+如果某个拉取请求的描述中有该评论的链接，则视为由它处理，
+合并后即为完成。退出代码与 status 相同。",
+    cli_followups_target: "事项的 ID，或与 status 相同格式的拉取请求",
+    cli_followups_all: "同时显示已完成的事项",
+    cli_followups_done: "标为完成",
+    cli_followups_reopen: "标回未完成",
+    cli_followups_id: "事项的 ID",
     cli_config: "显示或更改设置",
     cli_config_exclude: "从看板中排除某个仓库",
     cli_config_include: "取消排除某个仓库",

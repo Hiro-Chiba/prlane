@@ -73,6 +73,7 @@ pub const LABELS: Labels = Labels {
     on_hold: "保留",
     on_hold_for: |why| format!("保留: {why}"),
     followups: |n| format!("後続対応 {n}件"),
+    followups_in_pr: |n| format!("後続対応 {n}件（PRあり）"),
 
     short: Short {
         ci_failed: "CI失敗",
@@ -100,6 +101,7 @@ pub const LABELS: Labels = Labels {
         no_review_needed: "CI成功",
         no_review_no_ci: "CIなし",
         followups: |n| format!("後続{n}件"),
+        has_pr: "PRあり",
     },
 
     sample: Sample {
@@ -146,6 +148,7 @@ pub const LABELS: Labels = Labels {
         ("n N", "詳細で次・前の指摘へ（oで開く）"),
         ("p", "保留にする・解除する"),
         ("d", "後続対応を完了にする・取り消す"),
+        ("f", "後続対応の一覧"),
         ("a", "所属組織のみ・すべての表示を切り替える"),
         ("x", "このリポジトリを除外する"),
         ("u", "直前の除外を元に戻す"),
@@ -185,6 +188,18 @@ pub const LABELS: Labels = Labels {
     detail_done: ("d", "後続対応を完了にする"),
     detail_undo: ("d", "後続対応を未完了に戻す"),
 
+    followups_empty: "後続対応はありません",
+    followups_footer: &[
+        ("jk", "選択"),
+        ("d", "完了にする・戻す"),
+        ("o", "開く"),
+        ("enter", "詳細"),
+        ("esc", "閉じる"),
+    ],
+    followup_open: "未対応",
+    followup_in: |pr| format!("{pr} で対応中"),
+    followup_maybe: |prs| format!("{prs} で対応しているかもしれません"),
+
     repos_title: "除外するリポジトリ",
     repos_empty: "まだリポジトリがありません",
     repos_footer: &[
@@ -203,6 +218,8 @@ pub const LABELS: Labels = Labels {
     followup_done: |pr| format!("{pr} の後続対応を完了にしました"),
     followup_undone: |pr| format!("{pr} の後続対応を未完了に戻しました"),
     no_followups: "このPRに後続対応はありません",
+    one_followup_done: |pr| format!("{pr} の後続対応を1件、完了にしました"),
+    one_followup_undone: |pr| format!("{pr} の後続対応を1件、未完了に戻しました"),
     done: "完了",
     cannot_open: |url| format!("ブラウザを開けません: {url}"),
     cannot_save: |why| format!("保存できません: {why}"),
@@ -252,6 +269,19 @@ pub const LABELS: Labels = Labels {
     cli_status_branch: "ブランチ名でPRを指定する",
     cli_status_max_age: "情報がこの秒数より古い場合は終了コード3を返す",
     cli_status_refresh: "先にGitHubから最新の状況を取得する",
+    cli_followups: "別のPRでの対応を頼まれた指摘を一覧にする（GitHubには接続しない）",
+    cli_followups_after: "\
+例:
+  prlane followups                      残っているものを古い順に表示する
+  prlane followups --json web-app#142   1つのPRの分を、指摘の全文と一緒に出力する
+  prlane followups done 3f0c2a91be      1件を完了にする
+説明文に指摘のURLがあるPRは、その指摘に対応しているものとして扱います。
+そのPRがマージされると完了になります。終了コードは status と同じです。",
+    cli_followups_target: "後続対応のID、または status と同じ形式のPR",
+    cli_followups_all: "完了したものも表示する",
+    cli_followups_done: "完了にする",
+    cli_followups_reopen: "未完了に戻す",
+    cli_followups_id: "後続対応のID",
     cli_config: "設定を表示・変更する",
     cli_config_exclude: "リポジトリをボードから除外する（owner/name）",
     cli_config_include: "リポジトリの除外を解除する（owner/name）",

@@ -12,6 +12,7 @@ prlane status --json                                             # all open ones
 prlane status --json REPO#NUMBER                                 # one, with every open comment in full
 prlane status --json --branch "$(git branch --show-current)"     # the one of this branch
 prlane status --json REPO#NUMBER --history                       # also what was answered or resolved
+prlane followups --json                                          # what reviewers left for another pull request
 ```
 
 ## Working on review comments
@@ -19,6 +20,13 @@ prlane status --json REPO#NUMBER --history                       # also what was
 1. Read the one pull request. `comments` holds what waits for the user: `path`, `line`, `diff_untrusted` (the code it is about), `text_untrusted`, `earlier` (the thread before it) and `url`.
 2. Look at the code itself with git and the files here. The output has no full diff.
 3. `mergeability` tells about conflicts, `failed_check_links` about CI, `changes_requested_by` and `waiting_for` about reviewers.
+
+## Working on follow-ups
+
+1. `prlane followups --json` lists them. `open` ones have no pull request yet. `text_untrusted` is shortened, and `prlane followups --json ID` has the whole comment with its thread and code.
+2. They are found by phrases, so read the comment first and tell the user about any that is not a request. Look at `maybe`, too: that pull request may have done it already.
+3. Put the `url` of the comment into the description of the pull request that takes care of it. prlane then marks it by itself, and as done once it is merged. A comment of several points stays open then, with the pull request in `maybe`.
+4. `prlane followups done ID` is for what was done or dropped without a pull request. Run it only when the user says so. `reopen` takes it back.
 
 ## Before pushing a branch
 

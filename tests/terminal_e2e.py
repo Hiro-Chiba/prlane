@@ -139,6 +139,10 @@ class Case:
         r = self.run("status", "--json", *args)
         return r.returncode, json.loads(r.stdout or "null")
 
+    def followups(self, *args):
+        r = self.run("followups", "--json", *args)
+        return r.returncode, json.loads(r.stdout or "null")
+
 
 def board_updates_and_closes_cleanly(c):
     s = c.open()
@@ -356,6 +360,73 @@ def an_agent_needs_no_other_source(c):
     s.press("q")
     assert s.ended() == 0
     assert len(os.listdir(os.path.join(c.home, "data", "talks"))) == 3
+
+
+def a_followup_is_kept_until_it_is_done(c):
+    """From an approval to the pull request that does the work, without another
+    kind of question to GitHub."""
+    text = "LGTM\n\nBoth can go to a separate PR:\n- The name of the flag\n- The second test"
+    c.github.review(1, text)
+    url = c.github.prs["PR_1"]["url"]
+    link, line = f"{url}#pullrequestreview-1", f"{url}#discussion_r7"
+    c.github.comment(1, 1, "Read twice. A follow-up PR is fine.", line)
+    s = c.open()
+    s.wait("Sample change number 1")
+
+    def states():
+        code, v = c.followups("--all")
+        assert code == 0, v
+        return [f["state"] for f in v["followups"]]
+
+    def until(want):
+        end = time.time() + 12
+        while states() != want:
+            assert time.time() < end, (want, c.followups("--all"))
+            s.read(0.2)
+
+    until(["open"] * 3)
+    c.github.merge(1)
+    s.wait("3 follow-ups")
+    asked = {name for _, name, _ in c.github.calls}
+    code, v = c.followups()
+    assert v["counts"] == {"open": 3, "has_pr": 0, "done": 0}, v
+    name, test, twice = v["followups"]
+    assert name["text_untrusted"] == "The name of the flag" and name["url"] == link, name
+    assert twice["path"] == "src/main.rs" and "comment" not in twice, twice
+    # One of them with everything that is needed to work on it.
+    code, v = c.followups(twice["id"])
+    [one] = v["followups"]
+    assert "let b = a;" in one["comment"]["diff_untrusted"], one
+    # Done by hand, here and in an open window.
+    r = c.run("followups", "done", name["id"])
+    assert r.returncode == 0 and name["id"] in r.stdout, r
+    s.wait("2 follow-ups", 3)
+    assert c.run("followups", "done", "0000000000", test["id"]).returncode == 5
+    until(["open", "open", "done"])
+    s.press("f")
+    s.wait("[ ] ")
+    s.wait("The second test")
+    assert "[\u2713]" in s.text(), s.text()
+    s.press("d")
+    s.wait("Marked one follow-up")
+    s.press("\x1b")
+    s.wait("1 follow-up")
+    until(["open", "done", "done"])
+    c.run("followups", "reopen", test["id"], name["id"])
+    until(["open"] * 3)
+    # Another pull request links to them. Once it is merged, the line is done.
+    # The review has two points, and only a person knows whether it did both.
+    c.github.describe(2, f"Does what {link} and {line}, seen on the page {url}/files#r7, ask for.")
+    until(["has_pr"] * 3)
+    c.github.merge(2)
+    until(["open", "open", "done"])
+    code, v = c.followups()
+    assert [[m["number"] for m in f["maybe"]] for f in v["followups"]] == [[2], [2]], v
+    c.run("followups", "done", name["id"], test["id"])
+    until(["done"] * 3)
+    assert {name for _, name, _ in c.github.calls} == asked, "another kind of question"
+    s.press("q")
+    assert s.ended() == 0
 
 
 def the_details_keep_the_past(c):
@@ -604,7 +675,8 @@ CASES = [
     only_organizations_and_back,
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
     offline_keeps_the_last_board, exclusion_is_saved_and_undone, a_click_opens_the_pull_request,
-    the_window_can_change_at_any_time, an_agent_needs_no_other_source, the_details_keep_the_past, settings_reach_an_open_board, notes_reach_the_other_window,
+    the_window_can_change_at_any_time, an_agent_needs_no_other_source, the_details_keep_the_past,
+    a_followup_is_kept_until_it_is_done, settings_reach_an_open_board, notes_reach_the_other_window,
     a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, doctor_measures_every_query, demo_needs_no_network, it_can_be_put_aside_and_brought_back,

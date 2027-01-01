@@ -93,11 +93,27 @@ class FakeGithub:
             d["opinions"]["nodes"] = d["reviews"]["nodes"] = [review]
         self.change(n, reviewDecision="APPROVED", mergeStateStatus="CLEAN")
 
-    def comment(self, n, count=1, text="Could this be simpler?"):
+    def merge(self, n):
+        self.change(n, state="MERGED", mergedAt=iso(time.time()))
+
+    def describe(self, n, body):
+        with self.lock:
+            self.details[f"PR_{n}"]["body"] = body
+        self.change(n)
+
+    def review(self, n, body, at="pullrequestreview-1"):
+        """An approval with a text."""
+        self.approve(n)
+        with self.lock:
+            [review] = self.details[f"PR_{n}"]["reviews"]["nodes"]
+            review.update(body=body, bodyText=body, url=f"{self.prs[f'PR_{n}']['url']}#{at}")
+        self.change(n)
+
+    def comment(self, n, count=1, text="Could this be simpler?", url="https://github.com/x"):
         with self.lock:
             note = {"body": text, "bodyText": text, "createdAt": iso(time.time()),
                     "diffHunk": "@@ -5,3 +5,4 @@ fn main() {\n     let a = 1;\n+    let b = a;",
-                    "url": "https://github.com/x", "author": user("ken")}
+                    "url": url, "author": user("ken")}
             thread = {"isResolved": False, "path": "src/main.rs", "line": 7,
                       "comments": {"totalCount": 1, "nodes": [note]}}
             self.details[f"PR_{n}"]["reviewThreads"] = {

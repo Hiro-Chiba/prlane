@@ -87,6 +87,8 @@ pub struct Labels {
     pub on_hold: &'static str,
     pub on_hold_for: fn(&str) -> String,
     pub followups: fn(usize) -> String,
+    /// All that are left have a pull request already.
+    pub followups_in_pr: fn(usize) -> String,
 
     /// The same for the narrowest lane, whose rows have 14 cells. What is left
     /// beside a blank and the widest usual age, such as `23時間` or `260d`, is 7
@@ -132,6 +134,15 @@ pub struct Labels {
     pub detail_done: (&'static str, &'static str),
     pub detail_undo: (&'static str, &'static str),
 
+    // All follow-ups
+    pub followups_empty: &'static str,
+    pub followups_footer: &'static [(&'static str, &'static str)],
+    /// Where one stands. What is done says `done`.
+    pub followup_open: &'static str,
+    pub followup_in: fn(&str) -> String,
+    /// These pull requests name the one it was said on.
+    pub followup_maybe: fn(&str) -> String,
+
     // Repositories to leave out
     pub repos_title: &'static str,
     pub repos_empty: &'static str,
@@ -148,6 +159,8 @@ pub struct Labels {
     pub followup_done: fn(&str) -> String,
     pub followup_undone: fn(&str) -> String,
     pub no_followups: &'static str,
+    pub one_followup_done: fn(&str) -> String,
+    pub one_followup_undone: fn(&str) -> String,
     /// Behind the heading of follow-ups that were dealt with.
     pub done: &'static str,
     pub cannot_open: fn(&str) -> String,
@@ -189,6 +202,13 @@ pub struct Labels {
     pub cli_status_branch: &'static str,
     pub cli_status_max_age: &'static str,
     pub cli_status_refresh: &'static str,
+    pub cli_followups: &'static str,
+    pub cli_followups_after: &'static str,
+    pub cli_followups_target: &'static str,
+    pub cli_followups_all: &'static str,
+    pub cli_followups_done: &'static str,
+    pub cli_followups_reopen: &'static str,
+    pub cli_followups_id: &'static str,
     pub cli_config: &'static str,
     pub cli_config_exclude: &'static str,
     pub cli_config_include: &'static str,
@@ -279,6 +299,7 @@ pub struct Short {
     pub no_review_needed: &'static str,
     pub no_review_no_ci: &'static str,
     pub followups: fn(usize) -> String,
+    pub has_pr: &'static str,
 }
 
 pub struct Sample {
@@ -449,7 +470,7 @@ mod tests {
                 }
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 // Sample data and default search phrases are data, not labels.
-                if ["demo.rs", "config.rs"].contains(&name.as_str()) {
+                if ["demo.rs", "config.rs", "later.rs"].contains(&name.as_str()) {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();

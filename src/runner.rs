@@ -47,6 +47,7 @@ pub struct Runner<F> {
 struct Seen {
     config: Option<SystemTime>,
     local: Option<SystemTime>,
+    notes: Local,
 }
 
 /// What is on disk.
@@ -97,7 +98,8 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
         let at = self.paths.local_changed_at();
         if at != seen.local {
             seen.local = at;
-            (self.publish)(Update::Local(self.paths.load_local()));
+            seen.notes = self.paths.load_local();
+            (self.publish)(Update::Local(seen.notes.clone()));
         }
         let at = self.paths.config_changed_at();
         if at == seen.config {
@@ -135,6 +137,8 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
             }
         };
         let mut engine = Engine::new(net, &self.host, &self.cfg, previous);
+        engine.set_local(self.paths.load_local());
+        let mut noted = seen.local;
         let mut saved = Saved::default();
         loop {
             let step = engine.step(text::now());
@@ -150,6 +154,10 @@ impl<F: FnMut(Update) -> bool> Runner<F> {
             }
             if self.look(seen) {
                 engine.reconfigure(&self.cfg);
+            }
+            if noted != seen.local {
+                noted = seen.local;
+                engine.set_local(seen.notes.clone());
             }
             let now = self.paths.poked_at();
             if now != poked {
@@ -282,6 +290,7 @@ pub fn refresh_once(paths: &Paths, cfg: &Config, host: &str) -> Result<(), Strin
     let net = Github::connect(host).map_err(|e| e.message(labels))?;
     let previous = paths.load_board().zip(paths.load_pulse());
     let mut engine = Engine::new(net, host, cfg, previous);
+    engine.set_local(paths.load_local());
     let done = loop {
         engine.step(text::now());
         if let Some(e) = &engine.pulse.error {
