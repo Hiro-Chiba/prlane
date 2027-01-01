@@ -58,7 +58,7 @@ Put the link of the comment into the description of the new pull request, and th
 
 What is not done stays, however long it takes. After 14 days it no longer keeps its card in the lane, only its place in the list. A pull request leaves both 14 days after everything on it is done. Up to 200 merged ones are kept, and the ones merged first go when there are more. Excluding the repository or using another account hides them until it is back. When GitHub does not show a pull request any more, such as without single sign-on, the list keeps what was read last.
 
-This is a search for phrases, so it can miss other wordings and can match a sentence that is not a request. In doubt it is listed. English and Japanese phrases are known, and `followup_phrases` in the settings takes others. Nothing is found on a pull request that was opened and merged while prlane was not running, unless prlane starts again on the same day.
+This is a search for phrases, so it can miss other wordings and can match a sentence that is not a request. In doubt it is listed. Phrases are known in English, Japanese, Korean, Simplified Chinese, Portuguese, Spanish, French, German, and Russian. Nobody who grew up with the last seven has checked them yet, so [corrections](../CONTRIBUTING.md) are welcome. Your own promises are only known in English and Japanese. `followup_phrases` in the settings takes others. Nothing is found on a pull request that was opened and merged while prlane was not running, unless prlane starts again on the same day.
 
 **Organizations.** Press `a` to leave out everything that does not belong to an organization you are a member of on GitHub, and again to bring it back. The corner says which one is on, and the monthly count follows. The choice is saved. Without any organization, everything stays on the board. prlane looks up your organizations only while this is on, once an hour and when you press `r`. A token of your own needs the scope `read:org`, which `gh auth login` includes.
 
@@ -246,7 +246,7 @@ These can be changed in the file:
 | `list_seconds` | 30 | How often new ones are looked for, 15 or more |
 | `count_bots` | true | Line comments by bots count as yours to answer |
 | `hold_labels` | see above | Labels that put a pull request on hold |
-| `followup_phrases` | `separate PR`, `別PR`, and others | Phrases that mark a follow-up. Blanks, hyphens, and capitals make no difference |
+| `followup_phrases` | `separate PR`, `別PR`, and others | Phrases that mark a follow-up. Blanks, hyphens, capitals, and accents make no difference. A list of your own takes the place of the whole list, so copy the one that `prlane config` prints and add to it |
 | `host` | github.com | For GitHub Enterprise. `GH_HOST` works too |
 
 ## Privacy

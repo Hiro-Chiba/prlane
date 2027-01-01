@@ -11,8 +11,10 @@ use crate::files::{Done, Local};
 use crate::model::{Board, Followup, Mention, Pr, PrLink};
 use crate::promise::{self, Voice};
 use crate::text::{self, Ts, clean, excerpt};
+use crate::tongues::{self, Tongues};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 const EXCERPT_CHARS: usize = 160;
 /// A shorter one, such as "a separate PR is fine", does not say what it is
@@ -649,7 +651,8 @@ fn blocks(body: &str, marks_off: fn(&str) -> String) -> Vec<Block> {
         // last item.
         let flat = !line.starts_with(char::is_whitespace);
         let after = |b: &Block| {
-            matches!(b.kind, Kind::Item(_)) && flat && ALL_OF_IT.iter().any(|w| begins(trimmed, w))
+            let all = || ALL_OF_IT.iter().any(|w| begins(trimmed, w));
+            matches!(b.kind, Kind::Item(_)) && flat && (all() || tongues::begins_with_all(trimmed))
         };
         match out.last_mut().filter(|b| open && !after(b)) {
             Some(b) => {
@@ -765,7 +768,7 @@ fn goes_on(line: &[char], next: &[char]) -> bool {
         .iter()
         .rposition(|c| !c.is_whitespace())
         .map_or(0, |i| i + 1)];
-    let word = |c: &&char| c.is_ascii_alphabetic() || matches!(c, '-' | '\'');
+    let word = |c: &&char| is_narrow(**c) || matches!(c, '-' | '\'');
     let word: String = line.iter().rev().take(12).take_while(word).collect();
     let word: String = word.chars().rev().collect();
     let first: String = next
@@ -773,8 +776,15 @@ fn goes_on(line: &[char], next: &[char]) -> bool {
         .take_while(|c| !c.is_whitespace())
         .take(12)
         .collect();
-    GOES_ON.contains(&word.to_lowercase().as_str())
-        || word.chars().count() > 0 && GOES_ON_WITH.contains(&first.as_str())
+    let word = word.to_lowercase();
+    GOES_ON.contains(&word.as_str())
+        || tongues::line_goes_on(&word)
+        || !word.is_empty() && GOES_ON_WITH.contains(&first.as_str())
+}
+
+/// A letter of a language that puts blanks between words.
+fn is_narrow(c: char) -> bool {
+    c.is_alphabetic() && c < '\u{1100}'
 }
 
 /// One way to write a letter: no blanks, hyphens or capitals, and no wide
@@ -785,8 +795,28 @@ fn squeezed(c: char) -> impl Iterator<Item = char> {
         '\u{2019}' => '\'',
         c => c,
     };
-    let skip = c.is_whitespace() || matches!(c, '-' | '\u{2010}' | '\u{2011}' | '*' | '_');
-    c.to_lowercase().filter(move |_| !skip)
+    let skip = c.is_whitespace()
+        || matches!(
+            c,
+            '-' | '\u{2010}' | '\u{2011}' | '*' | '_' | '\u{300}'..='\u{36F}'
+        );
+    c.to_lowercase().filter(move |_| !skip).map(without_accent)
+}
+
+/// People leave them out, and they can also be a letter of their own.
+pub fn without_accent(c: char) -> char {
+    match c {
+        'à'..='å' => 'a',
+        'ç' => 'c',
+        'è'..='ë' => 'e',
+        'ì'..='ï' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' => 'o',
+        'ù'..='ü' => 'u',
+        'ё' => 'е',
+        'й' => 'и',
+        c => c,
+    }
 }
 
 /// Code within a line and addresses are not what someone says.
@@ -816,16 +846,65 @@ fn squeeze(s: &str) -> Vec<char> {
     s.chars().flat_map(squeezed).collect()
 }
 
+/// The phrases, made ready once for many comments.
+pub struct Phrases {
+    /// Each without blanks and hyphens.
+    all: Vec<(Vec<char>, Tongues)>,
+    /// Those that begin with a letter.
+    by_first: HashMap<char, Vec<usize>>,
+}
+
+impl Phrases {
+    pub fn new(phrases: &[String]) -> Phrases {
+        static KNOWN: LazyLock<HashMap<Vec<char>, Tongues>> = LazyLock::new(|| {
+            let mut known = HashMap::new();
+            for (n, t) in tongues::ALL.iter().enumerate() {
+                for p in t.phrases {
+                    *known.entry(squeeze(p)).or_default() |= 1 << n;
+                }
+            }
+            known
+        });
+        let ready = |p: &String| {
+            let p = squeeze(p);
+            let tongues = KNOWN.get(&p).copied().unwrap_or_default();
+            (!p.is_empty()).then_some((p, tongues))
+        };
+        let all: Vec<_> = phrases.iter().filter_map(ready).collect();
+        let mut by_first: HashMap<char, Vec<usize>> = HashMap::new();
+        for (n, (p, _)) in all.iter().enumerate() {
+            by_first.entry(p[0]).or_default().push(n);
+        }
+        Phrases { all, by_first }
+    }
+
+    /// Where each of them stands in a text that was squeezed: which one, and at
+    /// what letter.
+    fn places(&self, flat: &[char]) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        for (at, c) in flat.iter().enumerate() {
+            for &n in self.by_first.get(c).into_iter().flatten() {
+                if flat[at..].starts_with(&self.all[n].0) {
+                    out.push((n, at));
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+}
+
 /// A phrase in a sentence, and the letters behind it.
 struct Place {
     /// Without blanks and hyphens.
     phrase: String,
+    tongues: Tongues,
     from: usize,
     to: usize,
     behind: String,
 }
 
-fn places(sentence: &[char], phrases: &[String]) -> Vec<Place> {
+fn places(sentence: &[char], phrases: &Phrases) -> Vec<Place> {
     let sentence = masked(sentence);
     let (mut flat, mut origin) = (Vec::new(), Vec::new());
     for (i, c) in sentence.iter().enumerate() {
@@ -836,58 +915,67 @@ fn places(sentence: &[char], phrases: &[String]) -> Vec<Place> {
     }
     let latin = |i: Option<usize>| i.is_some_and(|i| sentence[i].is_ascii_alphanumeric());
     let mut out = Vec::new();
-    for p in phrases {
-        let p = squeeze(p);
-        let (Some(first), Some(last)) = (p.first(), p.last()) else {
-            continue;
-        };
-        for (n, w) in flat.windows(p.len()).enumerate() {
-            if w != p {
-                continue;
-            }
-            let (from, to) = (origin[n], origin[n + p.len() - 1]);
-            // "separate process" is not a "separate PR". "PRs" are.
-            let mut next = to + 1;
-            if sentence.get(next).is_some_and(|c| *c == 's') {
-                next += 1;
-            }
-            let next = Some(next).filter(|i| *i < sentence.len());
-            if last.is_ascii_alphanumeric() && latin(next)
-                || first.is_ascii_alphanumeric() && latin(from.checked_sub(1))
-            {
-                continue;
-            }
-            let behind = flat[n + p.len()..].iter().take(BEHIND).collect();
-            out.push(Place {
-                phrase: p.iter().collect(),
-                from,
-                to,
-                behind,
-            });
+    for (which, n) in phrases.places(&flat) {
+        let (p, tongues) = &phrases.all[which];
+        let (first, last) = (p[0], p[p.len() - 1]);
+        let (from, to) = (origin[n], origin[n + p.len() - 1]);
+        // "separate process" is not a "separate PR". "PRs" are.
+        let mut next = to + 1;
+        if sentence.get(next).is_some_and(|c| *c == 's') {
+            next += 1;
         }
+        let next = Some(next).filter(|i| *i < sentence.len());
+        if last.is_ascii_alphanumeric() && latin(next)
+            || first.is_ascii_alphanumeric() && latin(from.checked_sub(1))
+            || is_narrow(first) && from > 0 && is_narrow(sentence[from - 1])
+        {
+            continue;
+        }
+        out.push(Place {
+            phrase: p.iter().collect(),
+            tongues: *tongues,
+            from,
+            to,
+            behind: flat[n + p.len()..].iter().take(BEHIND).collect(),
+        });
     }
     out
 }
 
 /// The place of the first phrase in a sentence that nothing takes back.
-fn hit(sentence: &[char], phrases: &[String], voice: Voice) -> Option<usize> {
+fn hit(sentence: &[char], phrases: &Phrases, voice: Voice) -> Option<usize> {
     let asks = matches!(
         sentence.iter().rfind(|c| !c.is_whitespace()),
         Some('?' | '？')
     );
     let words = |a: usize, z: usize| sentence[a..z].iter().collect::<String>();
+    let by_letters = LazyLock::new(|| tongues::by_letters(sentence));
     let wanted = |p: &Place| {
-        let near = p.from.saturating_sub(BEFORE);
-        let before: String = sentence[near..p.from].iter().collect();
-        !(done_or_not_wanted(&p.behind)
-            || ruled_out(&before, asks)
-            || is_no_request(&p.phrase, &before, &p.behind))
-            && promise::counts(
-                voice,
-                &words(0, p.from),
-                &words(p.from, p.to + 1),
-                &words(p.to + 1, sentence.len()),
-            )
+        let before = words(p.from.saturating_sub(tongues::FAR), p.from);
+        let phrase = words(p.from, p.to + 1);
+        let behind = words(p.to + 1, sentence.len().min(p.to + 1 + tongues::FAR));
+        // "An extra PR" is German and English.
+        let english = p.tongues == 0 || p.phrase == "extrapr";
+        let near = || words(p.from.saturating_sub(BEFORE), p.from);
+        let counts = || {
+            let rest = words(p.to + 1, sentence.len());
+            promise::counts(voice, &words(0, p.from), &phrase, &rest)
+        };
+        if english && ruled_out(&near(), asks) {
+            return false;
+        }
+        if p.tongues != 0 {
+            return !tongues::taken_back(p.tongues, &before, &phrase, &behind, asks)
+                && (voice == Voice::Theirs || english && counts());
+        }
+        if done_or_not_wanted(&p.behind) || is_no_request(&p.phrase, &near(), &p.behind) {
+            return false;
+        }
+        let other = match p.phrase.is_ascii() {
+            true => *by_letters,
+            false => 0,
+        };
+        !tongues::taken_back(other, &before, &phrase, &behind, asks) && counts()
     };
     let places = places(sentence, phrases).into_iter();
     places.filter(wanted).map(|p| p.from).min()
@@ -1025,12 +1113,23 @@ fn is_no_request(phrase: &str, before: &str, behind: &str) -> bool {
 }
 
 /// Whether a text only says yes, or that something next to it can wait.
-pub fn only_agrees(text: &str, phrases: &[String]) -> bool {
+pub fn only_agrees(text: &str, phrases: &Phrases) -> bool {
+    let rest = without_phrases(text, phrases);
+    only_agrees_here(&rest) || tongues::only_agrees(&rest)
+}
+
+/// Each phrase leaves a blank.
+fn without_phrases(text: &str, phrases: &Phrases) -> String {
     let mut chars: Vec<char> = text.chars().collect();
     for p in places(&chars, phrases) {
         chars[p.from..=p.to].fill(' ');
     }
-    let rest: String = chars.into_iter().collect::<String>().to_lowercase();
+    chars.into_iter().collect()
+}
+
+/// In English and Japanese.
+fn only_agrees_here(text: &str) -> bool {
+    let rest = text.to_lowercase();
     let word = |c: char| c.is_ascii_alphanumeric() || c == '\'';
     let words = rest.split(|c| !word(c)).filter(|w| !w.is_empty());
     let number = |w: &str| w.bytes().all(|b| b.is_ascii_digit());
@@ -1064,11 +1163,13 @@ fn is_named_so(b: &Block) -> bool {
     let name = || squeeze(&b.text).into_iter().filter(|c| c.is_alphabetic());
     let above =
         matches!(b.kind, Kind::Heading(_)) || b.bold || b.text.trim_end().ends_with([':', '：']);
-    above && HEADINGS.iter().any(|h| h.chars().eq(name()))
+    let others = tongues::ALL.iter().flat_map(|t| t.headings);
+    let mut all = HEADINGS.iter().chain(others);
+    above && all.any(|h| squeeze(h).into_iter().eq(name()))
 }
 
 /// Whether a line leaves the list next to it for later as a whole.
-fn lead(blocks: &[Block], i: usize, phrases: &[String], voice: Voice) -> Option<Lead> {
+fn lead(blocks: &[Block], i: usize, phrases: &Phrases, voice: Voice) -> Option<Lead> {
     let indent = |i: usize| match blocks.get(i)?.kind {
         Kind::Item(n) => Some(n),
         _ => None,
@@ -1090,15 +1191,18 @@ fn lead(blocks: &[Block], i: usize, phrases: &[String], voice: Voice) -> Option<
         Kind::Heading(n) => Some(n),
         _ => None,
     };
-    if level.is_none() && has(&whole, &ALL_BUT_IT) {
+    let found = places(&chars[from..to], phrases);
+    let t = found.iter().fold(0, |t, p| t | p.tongues);
+    if level.is_none() && (has(&whole, &ALL_BUT_IT) || tongues::has(t, &whole, |t| t.except)) {
         return None;
     }
     let last = to == chars.len();
     let colon = last && (b.bold || b.text.trim_end().ends_with([':', '：']));
     let agrees = named || only_agrees(&whole, phrases);
-    let behind = places(&chars[from..to], phrases).pop();
-    let behind: String = behind.map_or(String::new(), |p| chars[from + p.to..to].iter().collect());
-    if level.is_none() && BUT.iter().any(|w| says(&behind, w)) {
+    let behind = found.last().map(|p| &chars[from + p.to + 1..to]);
+    let behind: String = behind.unwrap_or_default().iter().collect();
+    let but = || BUT.iter().any(|w| says(&behind, w)) || tongues::has(t, &behind, tongues::but);
+    if level.is_none() && but() {
         return None;
     }
     let below = |from: usize| (i + 1..).take_while(move |&n| indent(n).is_some_and(|n| n >= from));
@@ -1115,9 +1219,10 @@ fn lead(blocks: &[Block], i: usize, phrases: &[String], voice: Voice) -> Option<
         let before = before.to_lowercase().replace(" but ", ",");
         let mut parts = before.rsplit(['、', '，', ',', ';', '(', '（']);
         let clause = parts.next().unwrap_or_default().to_owned();
-        let parts: Vec<&str> = parts.filter(|p| only_agrees(p, &[])).collect();
+        let none = Phrases::new(&[]);
+        let parts: Vec<&str> = parts.filter(|p| only_agrees(p, &none)).collect();
         let about = |words: &[&str]| has(&clause, words) || parts.iter().any(|p| has(p, words));
-        let all = about(&ALL_OF_IT);
+        let all = about(&ALL_OF_IT) || tongues::has(t, &before, |t| t.all);
         // Without a word before the phrase, only the list can be meant.
         let bare = last && (agrees || at == 0 && from == 0);
         if last && indent(i + 1).is_some() && (colon || bare || all || about(&BELOW)) {
@@ -1161,19 +1266,13 @@ pub fn says(text: &str, words: &str) -> bool {
 }
 
 /// Everything in one comment that is left for later.
-pub fn find(body: &str, phrases: &[String], voice: Voice) -> Vec<Found> {
+pub fn find(body: &str, phrases: &Phrases, voice: Voice) -> Vec<Found> {
     let blocks = blocks(body, marks_off);
     // Most comments have none, and this is quick.
-    let flat: String = blocks.iter().flat_map(|b| squeeze(&b.text)).collect();
-    let near = |p: &&String| {
-        let p: String = squeeze(p).into_iter().collect();
-        !p.is_empty() && flat.contains(&p)
-    };
-    let phrases: Vec<String> = phrases.iter().filter(near).cloned().collect();
-    if phrases.is_empty() && !blocks.iter().any(is_named_so) {
+    let any = |b: &Block| !phrases.places(&squeeze(&b.text)).is_empty() || is_named_so(b);
+    if !blocks.iter().any(any) {
         return vec![];
     }
-    let phrases = &phrases[..];
     // The items that can wait because a line next to them says so.
     let mut whole: HashMap<usize, Option<String>> = HashMap::new();
     let mut cuts: HashMap<usize, usize> = HashMap::new();
@@ -1217,7 +1316,9 @@ pub fn find(body: &str, phrases: &[String], voice: Voice) -> Vec<Found> {
             let bare = b
                 .text
                 .trim_matches(|c: char| ".。".contains(c) || c.is_whitespace());
-            if NOTHING.contains(&bare.to_lowercase().as_str()) {
+            let bare = bare.to_lowercase();
+            let others = tongues::ALL.iter().flat_map(|t| t.nothing);
+            if NOTHING.iter().chain(others).any(|w| *w == bare) {
                 continue;
             }
             out.push(Found {
@@ -1246,7 +1347,7 @@ pub fn find(body: &str, phrases: &[String], voice: Voice) -> Vec<Found> {
 
 /// One for each sentence with a phrase. The sentences before it belong to it,
 /// because people say what is wrong first and that it can wait last.
-fn split(block: &str, before: Option<String>, phrases: &[String], voice: Voice) -> Vec<Found> {
+fn split(block: &str, before: Option<String>, phrases: &Phrases, voice: Voice) -> Vec<Found> {
     let chars: Vec<char> = block.chars().collect();
     let hits: Vec<(usize, usize)> = sentences(&chars)
         .into_iter()
@@ -1794,7 +1895,11 @@ pub mod tests {
     }
 
     fn texts(body: &str) -> Vec<String> {
-        let all = find(body, &Rules::default().followup_phrases, Voice::Theirs);
+        let all = find(
+            body,
+            &Phrases::new(&Rules::default().followup_phrases),
+            Voice::Theirs,
+        );
         all.into_iter().map(|f| f.text).collect()
     }
 
@@ -2216,7 +2321,7 @@ pub mod tests {
             assert_eq!(texts(&format!("Follow-up PR:\n- {item}\n- y")).len(), 2);
         }
         // What is asked for is in the line above the names.
-        let phrases = Rules::default().followup_phrases;
+        let phrases = Phrases::new(&Rules::default().followup_phrases);
         let all = find(
             "Please rename these in a separate PR:\n- `foo`\n- `bar`",
             &phrases,
@@ -2240,7 +2345,7 @@ pub mod tests {
 
     #[test]
     fn a_short_one_brings_what_stands_before_it() {
-        let phrases = Rules::default().followup_phrases;
+        let phrases = Phrases::new(&Rules::default().followup_phrases);
         let about = |body: &str| find(body, &phrases, Voice::Theirs).remove(0).about;
         assert_eq!(
             about("The **list** is read [twice](https://example.com).\n\nA separate PR is fine."),
@@ -2256,7 +2361,12 @@ pub mod tests {
     #[test]
     fn a_long_one_is_cut_around_the_phrase() {
         let body = format!("{} in a separate PR {}", "a".repeat(400), "b ".repeat(400));
-        let f = find(&body, &Rules::default().followup_phrases, Voice::Theirs).remove(0);
+        let f = find(
+            &body,
+            &Phrases::new(&Rules::default().followup_phrases),
+            Voice::Theirs,
+        )
+        .remove(0);
         assert!(f.excerpt.contains("separate PR"), "{}", f.excerpt);
         assert!(f.excerpt.chars().count() <= EXCERPT_CHARS + 2);
         assert!(f.text.len() > 1_000);
@@ -2302,9 +2412,25 @@ pub mod tests {
             "はい",
             "？",
             "（",
+            "별도 PR",
+            "로 할게요",
+            "另开 PR",
+            "不需要",
+            "um PR separado",
+            "não ",
+            "abriré un issue",
+            "une autre PR",
+            "j’ai fait ça ",
+            "separater PR-",
+            "отдельным PR-ом",
+            "СДЕЛАЮ ",
+            "é",
+            ",",
+            "...",
         ];
+        let phrases = Phrases::new(&Rules::default().followup_phrases);
         let mut seed: u64 = 7;
-        for _ in 0..2_000 {
+        for _ in 0..4_000 {
             let mut body = String::new();
             for _ in 0..12 {
                 seed ^= seed << 13;
@@ -2313,7 +2439,7 @@ pub mod tests {
                 body.push_str(pieces[(seed % pieces.len() as u64) as usize]);
             }
             for voice in [Voice::Theirs, Voice::Mine, Voice::Agreed] {
-                for f in find(&body, &Rules::default().followup_phrases, voice) {
+                for f in find(&body, &phrases, voice) {
                     assert!(!f.text.is_empty() && !f.excerpt.is_empty(), "{body:?}");
                 }
             }

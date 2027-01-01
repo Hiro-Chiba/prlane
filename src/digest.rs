@@ -2,7 +2,7 @@
 
 use crate::classify::{Ci, Facts, Reason};
 use crate::config::Rules;
-use crate::later::{self, Found};
+use crate::later::{self, Found, Phrases};
 use crate::model::{Check, Detail, Followup, Mention, Note, Pr, Who};
 use crate::promise::{Voice, is_yes, only_confirms};
 use crate::query::{Actor, Context, RawChecks, RawDetail, Review, ReviewState, Reviewer, Thread};
@@ -237,7 +237,8 @@ fn followups(raw: &RawDetail, viewer: &str, rules: &Rules) -> Vec<Followup> {
         let from = if body.trim().is_empty() { text } else { body };
         readable(from)
     };
-    let find = |body: &str, voice| later::find(body, &rules.followup_phrases, voice);
+    let phrases = Phrases::new(&rules.followup_phrases);
+    let find = |body: &str, voice| later::find(body, &phrases, voice);
     let mut add = |found: Found, author: &Option<Actor>, url: &str, at: Ts| {
         let url = clean(url);
         let id = later::id(&url, &found.text, &taken);
@@ -292,7 +293,7 @@ fn followups(raw: &RawDetail, viewer: &str, rules: &Rules) -> Vec<Followup> {
             };
             let found = find(&body, voice);
             // Said again, as in "yes, a separate PR is fine".
-            let again = |f: &Found| before && later::only_agrees(&f.text, &rules.followup_phrases);
+            let again = |f: &Found| before && later::only_agrees(&f.text, &phrases);
             let found: Vec<Found> = found.into_iter().filter(|f| !again(f)).collect();
             before |= !found.is_empty();
             asked |= before;
@@ -324,7 +325,7 @@ fn followups(raw: &RawDetail, viewer: &str, rules: &Rules) -> Vec<Followup> {
         let body = words(body, text);
         for f in find(&body, Voice::Mine) {
             // "Thanks, I'll do that in a separate PR" is about what was asked.
-            if !(asked && only_confirms(&f.text, &rules.followup_phrases)) {
+            if !(asked && only_confirms(&f.text, &phrases)) {
                 own.push((add(f, author, url, at), later::mentions(&body)));
             }
         }
@@ -833,7 +834,7 @@ pub mod tests {
 
     #[test]
     fn followup_is_a_literal_match_on_others_words() {
-        let p = Rules::default().followup_phrases;
+        let p = Phrases::new(&Rules::default().followup_phrases);
         for hit in [
             "ここは別PRで大丈夫です",
             "別の PR でお願いします",
