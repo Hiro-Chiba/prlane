@@ -6,7 +6,7 @@
 //! comments also explain the change, as in "the next PR uses this", so here the
 //! sentence has to say that something will be done.
 
-use crate::later::{only_agrees, says, sentences};
+use crate::later::{Phrases, only_agrees, only_agrees_here, says, sentences};
 
 /// Who wrote a text, and so what a phrase in it means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -205,7 +205,7 @@ const YES: [&str; 33] = [
     "承知",
     "構いません",
 ];
-/// Words of a yes that `only_agrees` does not know.
+/// Words of a yes that `only_agrees_here` does not know.
 const MORE_YES: [&str; 20] = [
     "yep",
     "great",
@@ -375,7 +375,7 @@ fn in_english(before: &str, phrase: &str, behind: &str) -> bool {
 
 /// Whether a promise says nothing but "thanks, I'll do that there". Somebody
 /// asked for it then, and that is listed already.
-pub fn only_confirms(text: &str, phrases: &[String]) -> bool {
+pub fn only_confirms(text: &str, phrases: &Phrases) -> bool {
     let mut text = text.to_lowercase().replace('\u{2019}', "'");
     for w in CONFIRMS {
         text = text.replace(w, " ");
@@ -403,7 +403,7 @@ pub fn is_yes(answer: &str) -> bool {
     for w in MORE_YES {
         first = first.replace(w, " ");
     }
-    only_agrees(&first, &[])
+    only_agrees_here(&first)
 }
 
 #[cfg(test)]
@@ -413,7 +413,12 @@ mod tests {
     use crate::later::find;
 
     fn found(voice: Voice, body: &str) -> usize {
-        find(body, &Rules::default().followup_phrases, voice).len()
+        find(
+            body,
+            &Phrases::new(&Rules::default().followup_phrases),
+            voice,
+        )
+        .len()
     }
 
     /// Names all that are wrong at once.
@@ -585,7 +590,7 @@ mod tests {
 
     #[test]
     fn thanks_adds_nothing() {
-        let only = |s: &str| only_confirms(s, &Rules::default().followup_phrases);
+        let only = |s: &str| only_confirms(s, &Phrases::new(&Rules::default().followup_phrases));
         let all = [
             "別PRで対応します",
             "承知しました、別PRで修正します。",

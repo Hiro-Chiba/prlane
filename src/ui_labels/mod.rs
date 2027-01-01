@@ -472,7 +472,14 @@ mod tests {
                 }
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 // Sample data and default search phrases are data, not labels.
-                if ["demo.rs", "config.rs", "later.rs", "promise.rs"].contains(&name.as_str()) {
+                let data = [
+                    "demo.rs",
+                    "config.rs",
+                    "later.rs",
+                    "promise.rs",
+                    "tongues.rs",
+                ];
+                if data.contains(&name.as_str()) {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();

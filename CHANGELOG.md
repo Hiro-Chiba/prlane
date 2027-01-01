@@ -10,11 +10,13 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 - `prlane followups` prints the same for scripts and coding agents, from the saved board. `followups done ID` and `followups reopen ID` settle single ones, as `d` does in the list and in the details.
 - In `status --json`, the comments in `followup_comments` have an `id` and a `state`.
 - Follow-ups also have what you promise yourself, such as "I'll do that in a separate PR", or a question about it that got a plain yes. The list says "you" there, and the JSON `mine`.
+- Follow-ups are also found in Korean, Simplified Chinese, Portuguese, Spanish, French, German, and Russian. No native speaker has checked the phrases yet, so corrections are welcome.
 - `prlane conflicts`, and `b` on the board, find branches of yours that will conflict with each other or with their base, before you push them. The local git tries the merges. Your files, index, and branches stay as they are, and GitHub is not asked. `--json` is for coding agents, `HEAD` limits it to the current branch, and `--others` adds the open pull requests of other people for 1 point per 100. It needs git 2.39 or newer.
 
 ### Changed
 
 - Many more ways to say "in another pull request" are known, in English and Japanese. A list under such a line counts as one follow-up each, and quotes, code, and phrases such as "no need for a separate PR" no longer count. Phrases of your own in `followup_phrases` stay as they are.
+- `followup_phrases` is only saved when you changed it, so a list that you never touched follows each new version.
 - A thread that was resolved before the merge still counts as a follow-up.
 - A follow-up that is not done no longer disappears 14 days after the merge. Its card leaves the lane then, and the list keeps it. It also comes back with a repository that was excluded, or with an account that was changed for a while.
 - Pull requests that were merged on an earlier day are looked at once an hour instead of every ten minutes, and after 14 days once a day.

@@ -19,7 +19,7 @@ Write everything in English: code, comments, test names and messages, commits, p
 
 - `README_ja.md` and `docs/usage_ja.md`
 - The languages in `src/ui_labels` other than `en.rs`
-- Test data and default search phrases where Japanese text is what is tested or searched for
+- Test data and default search phrases where text in another language is what is tested or searched for
 
 When a change touches the README or the user guide, update the Japanese version as well.
 

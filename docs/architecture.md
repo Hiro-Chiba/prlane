@@ -5,7 +5,7 @@ prlane is a single binary. Data flows one way, and each part can be tested witho
 | Part | Files | Role |
 | --- | --- | --- |
 | Rules | `classify.rs` | Puts a pull request into one lane. Pure, no input or output |
-| Follow-ups | `later.rs`, `promise.rs`, `followups.rs` | Finds them in a text and says which are done, and the command that prints them |
+| Follow-ups | `later.rs`, `promise.rs`, `tongues.rs`, `followups.rs` | Finds them in a text and says which are done, and the command that prints them |
 | Reading | `query.rs`, `digest.rs` | Queries, and the reduction of answers to facts |
 | State | `store.rs`, `model.rs` | Merges answers into the board and notices changes |
 | Fetching | `engine.rs`, `pace.rs`, `client.rs` | Picks the next query and how long to wait |

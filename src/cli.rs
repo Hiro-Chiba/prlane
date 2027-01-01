@@ -357,7 +357,7 @@ fn config(paths: &Paths, mut cfg: Config, a: &ArgMatches) -> Result<(), String> 
         let _ = paths.poke();
         print(&((l.config_saved)(&path.display().to_string()) + "\n"));
     } else {
-        let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+        let json = serde_json::to_string_pretty(&cfg.shown()).map_err(|e| e.to_string())?;
         print(&format!("{}\n{json}\n", path.display()));
     }
     Ok(())

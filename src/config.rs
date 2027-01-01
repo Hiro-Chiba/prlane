@@ -2,6 +2,7 @@
 //! to read them, and the rest is about display.
 
 use crate::files;
+use crate::tongues;
 use crate::ui_labels::{self, Labels};
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -147,6 +148,46 @@ pub const FOLLOWUP_PHRASES_0_1_5: [&str; 7] = [
     "followup PR",
 ];
 
+/// English and Japanese ones that came later. A version between may have saved
+/// the list above, so that one stays as it is.
+const MORE_PHRASES: [&str; 6] = [
+    "別途issue",
+    "別途課題",
+    "issue立て",
+    "out of scope for this particular PR",
+    "out of the scope of this particular PR",
+    "outside the scope of this particular PR",
+];
+
+/// Those of all languages.
+fn followup_phrases() -> Vec<String> {
+    let others = tongues::ALL.iter().flat_map(|t| t.phrases);
+    let others = MORE_PHRASES.iter().chain(others);
+    let mut all = strings(&FOLLOWUP_PHRASES);
+    // Portuguese and Spanish share some.
+    for p in others {
+        if !all.iter().any(|known| known == p) {
+            all.push((*p).to_owned());
+        }
+    }
+    all
+}
+
+/// A list that nobody changed is not saved, so that it follows the next one.
+fn is_unchanged(phrases: &[String]) -> bool {
+    phrases == followup_phrases()
+}
+
+/// The settings with the phrases, also where nobody changed them. Somebody who
+/// wants to add one needs the list.
+#[derive(Serialize)]
+struct Shown<'a> {
+    #[serde(flatten)]
+    saved: &'a Config,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    followup_phrases: Option<&'a [String]>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -175,6 +216,7 @@ pub struct Config {
     /// Labels that put a pull request on hold.
     pub hold_labels: Vec<String>,
     /// Phrases that mark a review comment as work for another pull request.
+    #[serde(skip_serializing_if = "is_unchanged")]
     pub followup_phrases: Vec<String>,
 }
 
@@ -223,7 +265,7 @@ impl Default for Config {
             lang: None,
             count_bots: true,
             hold_labels: strings(&["hold", "on hold", "do not merge", "blocked", "保留"]),
-            followup_phrases: strings(&FOLLOWUP_PHRASES),
+            followup_phrases: followup_phrases(),
         }
     }
 }
@@ -302,6 +344,15 @@ impl ConfigError {
 type Result<T> = std::result::Result<T, ConfigError>;
 
 impl Config {
+    /// What `prlane config` prints.
+    pub fn shown(&self) -> impl Serialize {
+        Shown {
+            saved: self,
+            followup_phrases: is_unchanged(&self.followup_phrases)
+                .then_some(&self.followup_phrases[..]),
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Config> {
         match std::fs::read_to_string(path) {
             Ok(t) => Config::parse(&t).map_err(|e| match e {
@@ -324,8 +375,9 @@ impl Config {
             path: String::new(),
             why: e.to_string(),
         })?;
-        if c.followup_phrases == FOLLOWUP_PHRASES_0_1_5 {
-            c.followup_phrases = strings(&FOLLOWUP_PHRASES);
+        // Saved with the other settings by a version before this one.
+        if c.followup_phrases == FOLLOWUP_PHRASES_0_1_5 || c.followup_phrases == FOLLOWUP_PHRASES {
+            c.followup_phrases = followup_phrases();
         }
         c.validate()?;
         Ok(c)
@@ -482,13 +534,45 @@ mod tests {
             let json = serde_json::json!({ "followup_phrases": v }).to_string();
             Config::parse(&json).unwrap().followup_phrases
         };
-        assert_eq!(phrases(&FOLLOWUP_PHRASES_0_1_5), FOLLOWUP_PHRASES);
+        let all = Config::default().followup_phrases;
+        assert!(all.len() > FOLLOWUP_PHRASES.len() + MORE_PHRASES.len());
+        assert_eq!(phrases(&FOLLOWUP_PHRASES_0_1_5), all);
+        assert_eq!(phrases(&FOLLOWUP_PHRASES), all);
+        assert_eq!(phrases(&FOLLOWUP_PHRASES[1..]), FOLLOWUP_PHRASES[1..]);
         assert_eq!(
             phrases(&FOLLOWUP_PHRASES_0_1_5[1..]),
             FOLLOWUP_PHRASES_0_1_5[1..]
         );
         assert_eq!(phrases(&["later"]), ["later"]);
         assert!(phrases(&[]).is_empty());
+    }
+
+    /// So that the next version can add to it. One that somebody made is.
+    #[test]
+    fn only_a_list_of_ones_own_is_saved() {
+        let saved = |c: &Config| serde_json::to_value(c).unwrap();
+        let shown = |c: &Config| serde_json::to_string(&c.shown()).unwrap();
+        let mut c = Config::default();
+        assert!(saved(&c).get("followup_phrases").is_none());
+        assert_eq!(Config::parse(&shown(&c)).unwrap(), c);
+        assert_eq!(shown(&c).matches("followup_phrases").count(), 1);
+        for last in [true, false] {
+            let other = match last {
+                true => c.followup_phrases[1..].to_vec(),
+                false => vec![],
+            };
+            c.followup_phrases.clone_from(&other);
+            assert_eq!(saved(&c)["followup_phrases"], serde_json::json!(other));
+            assert_eq!(shown(&c), serde_json::to_string(&c).unwrap());
+            assert_eq!(Config::parse(&saved(&c).to_string()).unwrap(), c);
+        }
+    }
+
+    #[test]
+    fn no_phrase_is_there_twice() {
+        let all = Config::default().followup_phrases;
+        let each: std::collections::HashSet<&String> = all.iter().collect();
+        assert_eq!(each.len(), all.len());
     }
 
     /// Settings are never replaced by defaults because the file broke off.

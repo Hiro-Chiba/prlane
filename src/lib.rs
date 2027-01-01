@@ -26,6 +26,7 @@ pub mod status;
 pub mod store;
 pub mod talk;
 pub mod text;
+pub mod tongues;
 pub mod ui;
 pub mod ui_labels;
 pub mod view;
