@@ -103,7 +103,8 @@ fn korean() -> Tongue {
         ),
         not_i: list(
             "좋겠, 있겠, 되겠, 알겠, 부탁, 주세요, 주시, 해주, 하시, 바랍니다, 사용, \
-             필요합니다, 일까, 는안할, 은안할, 로안할, 서안할",
+             필요합니다, 일까, 는안할, 은안할, 로안할, 서안할, 로안하겠, 서안하겠, 은안하겠, \
+             는안하겠, 지않겠, 지않을",
         ),
         may: list("좋을, 좋겠, 같습니다, 같아요, 수있, 될까, 할까, 어떨까, 괜찮을, 가능"),
         offer: list("원하시면, 필요하면, 필요하시면, 괜찮으시면, 괜찮으면"),
@@ -175,7 +176,9 @@ fn chinese() -> Tongue {
              解决, 解決, 优化, 補, 补, 加, 实现, 提交, 调整, 完善, 跟进, 支持, 重构, 整理, \
              更新, 跟踪, 跟蹤, 记录, 完成, 修复",
         ),
-        not_i: list("请, 請, 麻烦, 麻煩, 你, 您, 最好, 用到, 需要, 作者"),
+        not_i: list(
+            "请, 請, 麻烦, 麻煩, 你, 您, 最好, 用到, 需要, 作者, 不打算, 不准备, 不準備, 同事",
+        ),
         may: list("可以, 应该, 應該, 觉得, 覺得, 建议, 感觉, 或许, 也许, 能否, 可能"),
         offer: list("如果, 如需, 若"),
         or: list("还是, 還是, 或者"),
@@ -213,7 +216,7 @@ fn portuguese() -> Tongue {
              faço um novo PR, abrir uma nova PR, abrir um novo PR, abre outro PR, \
              abre outra PR, abra outro PR, abra outra PR",
         ),
-        no: list("não, nao, sem, nenhum, nenhuma, nem, invés, vez"),
+        no: list("não, nao, sem, nenhum, nenhuma, nem, invés, vez, nunca, jamais"),
         between: list(
             "precisa, preciso, precisamos, necessário, vejo, necessidade, abrir, abra, criar, \
              crie, fazer, faça, é, de, um, uma, em, num, numa, para, ser, mais, outro, outra, \
@@ -298,7 +301,7 @@ fn spanish() -> Tongue {
              hacerlo más adelante, para más adelante, más adelante podemos, \
              considerar más adelante, más adelante lo, abre otro PR, abre otra PR",
         ),
-        no: list("no, sin, ningún, ninguna, ni, tampoco"),
+        no: list("no, sin, ningún, ninguna, ni, tampoco, nunca, jamás"),
         between: list(
             "hace, falta, necesita, necesito, necesario, es, está, abrir, abras, crear, hacer, \
              un, una, en, para, de, otro, otra, más, ser, vi, veo, innecesario, lo, la, los, \
@@ -380,7 +383,7 @@ fn french() -> Tongue {
              faire plus tard, ajouter plus tard, point plus tard, faire une nouvelle PR, \
              ouvrir une nouvelle PR",
         ),
-        no: list("pas, sans, aucune, aucun, ni, jamais"),
+        no: list("pas, sans, aucune, aucun, ni, jamais, rien"),
         between: list(
             "besoin, nécessaire, de, d, faire, ouvrir, créer, une, un, dans, en, la, autre, \
              nouvelle, utile, obligé, vraiment, forcément",
@@ -1355,6 +1358,9 @@ mod tests {
             "Pas très bonne idée",
             "Не хорошо",
             "Не согласен",
+            // "Ok" is a yes in most languages.
+            "Ok. But do it here",
+            "OK。でもここで",
         ] {
             assert!(!is_yes(s), "{s}");
         }
@@ -1380,6 +1386,15 @@ mod tests {
             &[
                 "No lo haré en otro PR",
                 "No voy a abrir un issue",
+                "Nunca lo haré en otro PR",
+                "Jamás lo haré en otro PR",
+                "Nunca farei isso em outro PR",
+                "Je ne vais rien faire dans une autre PR",
+                "我不打算另开 PR",
+                "我不准备另开 PR 处理",
+                "别的同事会另开 PR 修复",
+                "별도 PR로 안 하겠습니다",
+                "별도 PR은 만들지 않겠습니다",
                 "Não vou abrir uma issue",
                 "Não farei isso em outro PR",
                 "Je ne le ferai pas dans une autre PR",

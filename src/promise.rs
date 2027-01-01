@@ -389,7 +389,7 @@ pub fn only_confirms(text: &str, phrases: &Phrases) -> bool {
 /// Whether an answer to my question says yes: in its first sentence, and with
 /// no "but" behind it.
 pub fn is_yes(answer: &str) -> bool {
-    is_yes_here(answer) || tongues::is_yes(answer)
+    is_yes_here(answer) || !has(&answer.to_lowercase(), &NO_YES) && tongues::is_yes(answer)
 }
 
 /// In English and Japanese.
