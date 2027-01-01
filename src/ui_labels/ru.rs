@@ -188,6 +188,7 @@ pub const LABELS: Labels = Labels {
         ("u", "отменить последнее исключение"),
         ("e", "выбрать, какие репозитории исключить"),
         ("c", "сменить отступы: авто, малые, большие"),
+        ("b", "конфликты между вашими ветками, только локальный git"),
         ("r", "обновить сейчас"),
         ("q", "выйти"),
     ],
@@ -380,4 +381,44 @@ pub const LABELS: Labels = Labels {
     doctor_ok: "Текущий интервал обновления укладывается в лимит запросов",
     doctor_tight: "Лимит запросов почти исчерпан, поэтому до сброса обновления будут реже",
     doctor_data: |dir| format!("Данные: {dir}"),
+
+    conflicts_title: "Конфликты между ветками",
+    conflicts_checking: "Пробуем слияния...",
+    conflicts_checked: |n, base| format!("Веток: {n}, сравнение с {base}"),
+    conflicts_fetched: |age| format!("fetch {age}"),
+    conflicts_none: "Конфликтов нет",
+    conflicts_left_out: "Не сравнивались:",
+    left_merged: "уже слиты",
+    left_gone: "удалены на GitHub",
+    left_old: "без изменений 30 дней",
+    left_too_many: "не входят в 50 новейших",
+    left_not_fetched: "нет на этой машине, нужен git fetch",
+    left_cannot_compare: "git не может сравнить",
+    conflicts_no_git: "git не найден",
+    conflicts_old_git: |v| format!("Нужен git 2.39 или новее. Сейчас: {v}"),
+    conflicts_no_repository: "Эта папка не в репозитории git. Откройте prlane внутри репозитория",
+    conflicts_no_base: "Основная ветка не найдена. Укажите ее через prlane conflicts --base",
+    conflicts_no_remote: |host| {
+        format!("Ни один удаленный репозиторий здесь не находится на {host}")
+    },
+    conflicts_no_access: |repo| format!("GitHub не показывает этому аккаунту репозиторий {repo}"),
+    conflicts_unknown: |name| format!("Здесь нет такой ветки или коммита: {name}"),
+    conflicts_failed: |why| format!("Ошибка git: {why}"),
+    conflicts_footer: &[
+        ("jk", "прокрутка"),
+        ("r", "проверить снова"),
+        ("esc", "закрыть"),
+    ],
+    cli_conflicts: "Найти ветки, которые будут конфликтовать, ничего не меняя",
+    cli_conflicts_after: "\
+Примеры:
+  prlane conflicts                 Все локальные ветки между собой
+  prlane conflicts HEAD            Только то, что касается текущей ветки
+  prlane conflicts --others --json Также с открытыми PR других людей
+Пробует слияния через git и не трогает ваши файлы и ветки. Изменения без коммита
+не видны. Код выхода 0: конфликтов нет, 6: есть, 5: имя неизвестно,
+1: проверить не удалось.",
+    cli_conflicts_branch: "Только то, что касается этой ветки. HEAD означает текущую",
+    cli_conflicts_base: "Целевая ветка, если это не ветка origin по умолчанию",
+    cli_conflicts_others: "Сравнить также с открытыми PR других людей. Запрос к GitHub, 1 балл за каждые 100",
 };

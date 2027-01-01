@@ -8,6 +8,8 @@ pub mod classify;
 pub mod cli;
 pub mod client;
 pub mod config;
+pub mod conflict_report;
+pub mod conflicts;
 pub mod demo;
 pub mod digest;
 pub mod doctor;

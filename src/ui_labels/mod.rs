@@ -244,6 +244,39 @@ pub struct Labels {
     pub doctor_ok: &'static str,
     pub doctor_tight: &'static str,
     pub doctor_data: fn(&str) -> String,
+
+    // Conflicts between branches
+    pub conflicts_title: &'static str,
+    pub conflicts_checking: &'static str,
+    /// How many branches, and what they go to.
+    pub conflicts_checked: fn(usize, &str) -> String,
+    /// How long ago this machine heard from the remote.
+    pub conflicts_fetched: fn(&str) -> String,
+    pub conflicts_none: &'static str,
+    /// Above the names of what was not compared, each with one of these.
+    pub conflicts_left_out: &'static str,
+    pub left_merged: &'static str,
+    pub left_gone: &'static str,
+    pub left_old: &'static str,
+    pub left_too_many: &'static str,
+    pub left_not_fetched: &'static str,
+    pub left_cannot_compare: &'static str,
+    pub conflicts_no_git: &'static str,
+    pub conflicts_old_git: fn(&str) -> String,
+    pub conflicts_no_repository: &'static str,
+    pub conflicts_no_base: &'static str,
+    /// No remote of the clone is on this host.
+    pub conflicts_no_remote: fn(&str) -> String,
+    /// GitHub does not show this repository.
+    pub conflicts_no_access: fn(&str) -> String,
+    pub conflicts_unknown: fn(&str) -> String,
+    pub conflicts_failed: fn(&str) -> String,
+    pub conflicts_footer: &'static [(&'static str, &'static str)],
+    pub cli_conflicts: &'static str,
+    pub cli_conflicts_after: &'static str,
+    pub cli_conflicts_branch: &'static str,
+    pub cli_conflicts_base: &'static str,
+    pub cli_conflicts_others: &'static str,
 }
 
 pub struct Short {

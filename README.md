@@ -40,6 +40,7 @@ prlane demo            # Try it with made-up data, no login needed
 prlane                 # Open the board
 prlane watch           # Keep the data fresh without a screen
 prlane status --json   # Read the saved board from a script
+prlane conflicts       # Find branches that will conflict, before you push
 ```
 
 | Lane | What is in it |
@@ -59,6 +60,7 @@ prlane status --json   # Read the saved board from a script
 | `x` / `u` | Exclude the repository, or undo |
 | `p` / `d` | Put on hold, or mark follow-ups done |
 | `f` | What reviewers left for another pull request |
+| `b` | Conflicts between your branches |
 | `?` | All keys |
 | `q` | Quit |
 
@@ -78,6 +80,8 @@ prlane status --json web-app#142           # One pull request, with its comments
 prlane status --json --column needs_work   # One lane
 prlane followups --json                    # What reviewers left for another pull request
 ```
+
+`prlane conflicts --json HEAD` tells whether the current branch will conflict with its base or with another one of yours. Only the local git is asked, and nothing in the repository changes. [More about it](docs/usage.md#conflicts-between-branches).
 
 `prlane skill` prints a skill that teaches coding agents to look here before they ask GitHub.
 

@@ -32,9 +32,10 @@ MOUSE_ON, MOUSE_OFF = b"\x1b[?1000h", b"\x1b[?1000l"
 class Screen:
     """One `prlane` in a PTY of its own."""
 
-    def __init__(self, binary, env, *args, size=(30, 130)):
+    def __init__(self, binary, env, *args, size=(30, 130), folder=None):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            os.chdir(folder or ".")
             os.execve(binary, [binary, *args], env)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
         self.raw = b""
@@ -130,9 +131,9 @@ class Case:
     def open(self, *args, **kw):
         return Screen(self.binary, self.env, *args, **kw)
 
-    def run(self, *args, env=None):
+    def run(self, *args, env=None, folder=None):
         return subprocess.run([self.binary, *args], env=env or self.env, capture_output=True,
-                              text=True, timeout=30)
+                              text=True, timeout=30, cwd=folder)
 
     def status(self, *args):
         r = self.run("status", "--json", *args)
@@ -591,6 +592,85 @@ def demo_needs_no_network(c):
     assert not os.path.exists(os.path.join(c.home, "data", "board.json"))
 
 
+def branches_that_conflict_are_found(c):
+    """Before anything is pushed, in a real repository that stays as it is."""
+    folder = os.path.join(c.home, "clone")
+    os.mkdir(folder)
+
+    clock = [int(time.time()) - 1000]
+
+    def git(*args):
+        # A time of its own for each, because the newest comes first.
+        clock[0] += 10
+        env = {**c.env, "GIT_COMMITTER_DATE": f"{clock[0]} +0000"}
+        base = ["git", "-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false"]
+        r = subprocess.run([*base, *args], cwd=folder, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r
+        return r.stdout.strip()
+
+    def branch(name, text):
+        git("checkout", "-q", "-b", name, "main")
+        with open(os.path.join(folder, "a.txt"), "w") as f:
+            f.write(text)
+        git("commit", "-qam", name)
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        return head
+
+    git("init", "-q", "-b", "main")
+    git("remote", "add", "origin", "https://github.com/example/web-app.git")
+    open(os.path.join(folder, "a.txt"), "w").close()
+    git("add", ".")
+    git("commit", "-qm", "start")
+    c.github.prs["PR_3"]["headRefOid"] = branch("feature-3", "mine\n")
+    branch("idea", "another\n")
+    theirs = branch("theirs", "of aki\n")
+    git("branch", "-qD", "theirs")
+    c.github.others = [{**c.github.prs["PR_3"], "number": 30, "headRefName": "theirs",
+                        "headRefOid": theirs, "title": "Of aki", "author": {
+                            "__typename": "User", "login": "aki"}}]
+    before = git("for-each-ref"), git("status", "--porcelain=v2", "--branch")
+    s = c.open(folder=folder)
+    s.wait("Sample change number 3")
+    s.press("b")
+    s.wait("idea \u00d7 feature-3 #3")
+    assert "a.txt  content" in s.text(), s.text()
+    s.press("r")
+    s.wait("idea \u00d7 feature-3 #3")
+    s.press("b")
+    s.wait("Needs action")
+    calls = c.github.count("Others")
+    r = c.run("conflicts", "--json", folder=folder)
+    v = json.loads(r.stdout)
+    assert r.returncode == 6 and v["counts"]["conflicts"] == 1, r
+    [one] = v["conflicts"]
+    assert {one["a"]["branch"], one["b"]["branch"]} == {"feature-3", "idea"}, one
+    assert c.github.count("Others") == calls == 0, "asked GitHub without being told to"
+    r = c.run("conflicts", "HEAD", "--others", "--json", folder=folder)
+    assert r.returncode == 0, r
+    r = c.run("conflicts", "idea", "--others", "--json", folder=folder)
+    v = json.loads(r.stdout)
+    assert v["github"]["points"] == 1 and c.github.count("Others") == 2, v
+    assert v["counts"]["conflicts"] == 2, v
+    assert sum(x.get("author") == "aki" for f in v["conflicts"] for x in (f["a"], f["b"])) == 1, v
+    # Silence would read as "no conflicts".
+    git("remote", "set-url", "origin", "https://github.com/example/hidden.git")
+    c.github.hidden = "example/hidden"
+    r = c.run("conflicts", "--others", folder=folder)
+    assert r.returncode == 1 and "example/hidden" in r.stderr and not r.stdout, r
+    git("remote", "set-url", "origin", "https://gitlab.com/example/web-app.git")
+    before_calls = c.github.count("Others")
+    r = c.run("conflicts", "--others", folder=folder)
+    assert r.returncode == 1 and c.github.count("Others") == before_calls, r
+    assert c.run("conflicts", "nosuch", folder=folder).returncode == 5
+    assert c.run("conflicts", folder=c.home).returncode == 1
+    assert (git("for-each-ref"), git("status", "--porcelain=v2", "--branch")) == before
+    s.press("q")
+    assert s.ended() == 0
+    left = [f for _, d, _ in os.walk(c.home) for f in d if f.startswith("merges-")]
+    assert not left, left
+
+
 CASES = [
     only_organizations_and_back,
     board_updates_and_closes_cleanly, signals_restore_the_terminal, two_boards_share_one_fetcher,
@@ -600,7 +680,7 @@ CASES = [
     a_rainbow_rests_in_the_background, status_never_asks_github,
     watch_updates_without_a_screen, hostile_titles_cannot_drive_the_terminal,
     missing_login_says_what_to_do, doctor_measures_every_query, demo_needs_no_network, it_can_be_put_aside_and_brought_back,
-    a_long_list_comes_in_without_moving,
+    a_long_list_comes_in_without_moving, branches_that_conflict_are_found,
 ]
 
 

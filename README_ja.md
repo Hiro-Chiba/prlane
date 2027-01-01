@@ -40,6 +40,7 @@ prlane demo            # サンプルデータで試す（ログイン不要）
 prlane                 # カンバンを開く
 prlane watch           # 画面なしで更新を続ける
 prlane status --json   # 保存した状況をスクリプトから読む
+prlane conflicts       # 競合するブランチを、pushする前に見つける
 ```
 
 | レーン | 入るもの |
@@ -59,6 +60,7 @@ prlane status --json   # 保存した状況をスクリプトから読む
 | `x` / `u` | リポジトリを除外・元に戻す |
 | `p` / `d` | 保留にする・後続対応を完了にする |
 | `f` | 「別PRで」と言われたものの一覧 |
+| `b` | 自分のブランチどうしの競合を見る |
 | `?` | すべてのキー |
 | `q` | 終了 |
 
@@ -78,6 +80,8 @@ prlane status --json web-app#142           # 1つのPRと、未返信の指摘�
 prlane status --json --column needs_work   # 1つのレーン
 prlane followups --json                    # レビューで別のPRに回されたもの
 ```
+
+`prlane conflicts --json HEAD`は、今のブランチが、マージ先や自分のほかのブランチと競合するかを調べます。使うのは手元のgitだけで、リポジトリの中は何も変えません。[詳しい説明](docs/usage_ja.md#ブランチどうしの競合)。
 
 `prlane skill`は、GitHubに問い合わせる前にここを見るよう、AIエージェントに教えるスキルを出力します。
 

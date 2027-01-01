@@ -10,6 +10,7 @@ prlane is a single binary. Data flows one way, and each part can be tested witho
 | State | `store.rs`, `model.rs` | Merges answers into the board and notices changes |
 | Fetching | `engine.rs`, `pace.rs`, `client.rs` | Picks the next query and how long to wait |
 | Sharing | `runner.rs`, `files.rs` | One fetcher per machine, files for everyone else |
+| Conflicts | `conflicts.rs`, `conflict_report.rs` | Tries merges with the local git, apart from everything above |
 | Showing | `view.rs`, `ui/`, `status.rs`, `ui_labels/` | Order, screen, JSON, words |
 
 `Scope` in `config.rs` decides what is asked of GitHub, and `view.rs` decides what is shown. Review requests or other people would widen the first, filters would narrow the second.
@@ -89,6 +90,21 @@ The fetcher holds a file lock. The system releases it when the process ends in a
 Every window also watches `local.json` and the settings, so a change in one shows in the others. A window saves the one setting that was changed, never its whole copy.
 
 Files are written next to the target and renamed, so nobody reads half a file, and only their owner can read them. The conversations are written before the board, and the board before the pulse. Readers go the other way, so nothing is older than claimed.
+
+## Conflicts between branches
+
+`conflicts.rs` starts the git of the machine, because no library knows all of its rules, and a report that differs from the real merge is worse than none. `git merge-tree --write-tree` merges without a work tree.
+
+- **Nothing changes.** Trees and files of a merge are written to a folder of prlane's own (`GIT_OBJECT_DIRECTORY`), with the real objects next to it. Those are only read, though git may renew the time of one that it would have written again. Filters and merge programs from the settings are not started, and no protocol is allowed, so a clone that lacks files does not fetch them.
+- **Each branch is first merged into its base,** and then the other one into that, in both orders. That is what happens to two pull requests, and one order alone can miss a conflict when the base took over a change of a branch.
+- **A conflict with the base is told once.** It would come back in every pair with that branch. Whether the two also conflict with each other shows when the changes of both are put on the same start, without what the base got since.
+- **Few merges are tried.** Two branches cannot conflict when their commits touch no common path, no folder that is a file on the other side, and no folder that was moved. Every commit counts, because a change that was taken back can conflict too. Only the rest go to git, all in one process.
+- **A squashed branch counts as merged,** though no commit says so. When a branch conflicts with its base, prlane looks at up to 20 commits of the base that changed the same files since the branch began, and whether merging the branch there gives just what the base had. That needs no answer from GitHub.
+- **A pull request is what GitHub has of it.** Where the local branch is behind, the commit of the pull request is taken. Where it is ahead or was rebased, the local one is, because it is what gets pushed next.
+- **What is left out is named,** so that "no conflicts" is never said about something nobody looked at. The same goes for a repository that GitHub does not show, which is an error.
+- **The rules of the base** for merging certain files (`.gitattributes`) apply. Before git 2.43 they are copied to an empty folder that stands for the work tree, because git reads them only from there.
+
+`--others` is the only part that asks GitHub, and only when it is given: one query of 1 point for 100 pull requests, for at most three remotes on the host in use.
 
 ## Screen
 

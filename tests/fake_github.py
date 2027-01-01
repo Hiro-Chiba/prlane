@@ -24,6 +24,7 @@ class FakeGithub:
         self.prs, self.details, self.calls = {}, {}, []
         self.mode, self.delay = "ok", 0.0
         self.month, self.points = month, 0
+        self.others, self.hidden = [], None
         self.lock = threading.Lock()
         for n in range(1, count + 1):
             self.add(n)
@@ -157,6 +158,12 @@ class FakeGithub:
             data = {"nodes": [{"id": i, "statusCheckRollup": {"contexts": {"nodes": [
                 {"__typename": "CheckRun", "name": "unit-test", "conclusion": "FAILURE",
                  "detailsUrl": None}]}}} for i in v["ids"]]}
+        elif name == "Others":
+            repo = f"{v['owner']}/{v['name']}"
+            data = {"viewer": user("you"), "repository": None if repo == self.hidden else {"pullRequests": {
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+                "nodes": [{**p, "author": user("you")} for p in self.prs.values()
+                          if p["repository"]["nameWithOwner"] == repo] + self.others}}}
         else:
             raise ValueError(name)
         self.points += cost

@@ -2,6 +2,7 @@
 
 use crate::classify::Column;
 use crate::config::{Config, Density, Scope};
+use crate::conflicts::{Problem, Report};
 use crate::files::{Hold, Local};
 use crate::later::{self, Edit, Entry, Standing};
 use crate::model::{Board, Pr, Pulse};
@@ -49,6 +50,10 @@ pub enum Mode {
         /// the list is open, so that `d` twice is about the same one.
         order: Vec<String>,
     },
+    /// Conflicts between branches, scrolled down to this line.
+    Conflicts {
+        top: usize,
+    },
     Repos {
         list: Vec<String>,
         at: usize,
@@ -91,6 +96,8 @@ pub enum Action {
     /// Change this in the saved settings and tell the fetching process.
     SaveConfig(ConfigEdit),
     EditLocal(LocalEdit),
+    /// Look for conflicts between branches, which takes a moment.
+    FindConflicts,
 }
 
 /// One change to the settings. The file may hold changes made elsewhere, so
@@ -177,6 +184,9 @@ pub struct App {
     /// Where each comment begins in the details, and how many lines fit.
     pub anchors: Vec<Anchor>,
     pub page: usize,
+    /// What was found between branches. Nothing until git is done.
+    pub conflicts: Option<Result<Report, Problem>>,
+    finding: bool,
 }
 
 impl App {
@@ -209,6 +219,8 @@ impl App {
             last_excluded: None,
             talk: None,
             anchors: Vec::new(),
+            conflicts: None,
+            finding: false,
             page: 1,
         }
     }
@@ -444,6 +456,23 @@ impl App {
                 let at = *at;
                 self.followups_key(k.code, at, now)
             }
+            Mode::Conflicts { top } => {
+                match k.code {
+                    // Never beyond the end, which the next frame knows.
+                    KeyCode::Char('j') | KeyCode::Down => *top += 1,
+                    KeyCode::Char('k') | KeyCode::Up => *top = top.saturating_sub(1),
+                    KeyCode::Char(' ') | KeyCode::PageDown => *top += self.page.max(1),
+                    KeyCode::PageUp => *top = top.saturating_sub(self.page.max(1)),
+                    KeyCode::Char('g') | KeyCode::Home => *top = 0,
+                    KeyCode::Char('G') | KeyCode::End => *top = usize::MAX / 2,
+                    KeyCode::Char('r') => return self.find_conflicts(),
+                    KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | 'b') => {
+                        self.mode = Mode::Board;
+                    }
+                    _ => {}
+                }
+                None
+            }
             Mode::Repos { list, at } => match k.code {
                 KeyCode::Char('j') | KeyCode::Down => {
                     *at = (*at + 1).min(list.len().saturating_sub(1));
@@ -575,6 +604,10 @@ impl App {
                 let all = self.followups();
                 let order = all.iter().map(|e| e.what.id.clone()).collect();
                 self.mode = Mode::Followups { at: 0, order };
+            }
+            KeyCode::Char('b') => {
+                self.mode = Mode::Conflicts { top: 0 };
+                return self.find_conflicts();
             }
             KeyCode::Char('o') => return self.current().map(|p| Action::Open(p.url.clone())),
             KeyCode::Char('r') => {
@@ -747,6 +780,20 @@ impl App {
         Some(Action::EditLocal(LocalEdit::Followups(edit)))
     }
 
+    /// Not a second time while git is still at it.
+    fn find_conflicts(&mut self) -> Option<Action> {
+        if std::mem::replace(&mut self.finding, true) {
+            return None;
+        }
+        self.conflicts = None;
+        Some(Action::FindConflicts)
+    }
+
+    pub fn set_conflicts(&mut self, found: Result<Report, Problem>) {
+        self.conflicts = Some(found);
+        self.finding = false;
+    }
+
     pub fn mouse(&mut self, m: MouseEvent, ms: u64) -> Option<Action> {
         if matches!(self.mode, Mode::Hold { .. }) {
             return None;
@@ -797,6 +844,13 @@ impl App {
             Mode::Followups { at, .. } => {
                 let at = if down { *at + 1 } else { at.saturating_sub(1) };
                 self.go_to_followup(at);
+            }
+            Mode::Conflicts { top } => {
+                *top = if down {
+                    *top + 1
+                } else {
+                    top.saturating_sub(1)
+                };
             }
             Mode::Board => {
                 let Some(Hit::Lane(c)) = under(self, |h| matches!(h, Hit::Lane(_))) else {
@@ -882,6 +936,33 @@ pub mod tests {
 
     fn press(a: &mut App, c: char, now: Ts) -> Option<Action> {
         a.key(KeyEvent::from(KeyCode::Char(c)), now)
+    }
+
+    /// Git is started once, however often the window is closed and opened.
+    #[test]
+    fn conflicts_are_looked_for_once_at_a_time() {
+        let now = crate::text::now();
+        let mut a = app(now);
+        let at = a.current().unwrap().number;
+        assert_eq!(press(&mut a, 'b', now), Some(Action::FindConflicts));
+        assert_eq!(press(&mut a, 'r', now), None);
+        assert_eq!(press(&mut a, 'b', now), None);
+        assert_eq!((&a.mode, a.current().unwrap().number), (&Mode::Board, at));
+        assert_eq!(press(&mut a, 'b', now), None);
+        assert_eq!(a.mode, Mode::Conflicts { top: 0 });
+        // The answer comes, whether or not anyone looks.
+        a.set_conflicts(Ok(demo::conflicts(now)));
+        assert_eq!(press(&mut a, 'r', now), Some(Action::FindConflicts));
+        assert!(a.conflicts.is_none());
+        a.set_conflicts(Err(Problem::NoGit));
+        for c in ['q', 'b'] {
+            assert_eq!(press(&mut a, c, now), None);
+            assert_eq!(a.mode, Mode::Board);
+            assert_eq!(press(&mut a, 'b', now), Some(Action::FindConflicts));
+            a.set_conflicts(Err(Problem::NoGit));
+        }
+        a.key(KeyEvent::from(KeyCode::Esc), now);
+        assert_eq!(a.mode, Mode::Board);
     }
 
     #[test]

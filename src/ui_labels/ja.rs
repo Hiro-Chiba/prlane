@@ -154,6 +154,7 @@ pub const LABELS: Labels = Labels {
         ("u", "直前の除外を元に戻す"),
         ("e", "除外するリポジトリを選ぶ"),
         ("c", "カードの間隔を変える（自動・狭い・広い）"),
+        ("b", "自分のブランチどうしの競合を調べる（手元のgitだけ）"),
         ("r", "今すぐ更新"),
         ("q", "終了"),
     ],
@@ -318,4 +319,42 @@ pub const LABELS: Labels = Labels {
     doctor_ok: "現在の更新間隔はレート制限内に収まります",
     doctor_tight: "残りが少ないため、リセットされるまで更新間隔を自動で延長します",
     doctor_data: |dir| format!("保存先: {dir}"),
+
+    conflicts_title: "ブランチどうしの競合",
+    conflicts_checking: "マージを試しています...",
+    conflicts_checked: |n, base| format!("{n}本を {base} と比べました"),
+    conflicts_fetched: |age| format!("{age}にfetch"),
+    conflicts_none: "競合はありません",
+    conflicts_left_out: "比べていないもの：",
+    left_merged: "マージ済み",
+    left_gone: "GitHubで削除済み",
+    left_old: "30日以上そのまま",
+    left_too_many: "新しい50本より古い",
+    left_not_fetched: "手元にない（git fetchが必要）",
+    left_cannot_compare: "gitで比べられない",
+    conflicts_no_git: "gitが見つかりません",
+    conflicts_old_git: |v| format!("git 2.39以降が必要です。今は {v} です"),
+    conflicts_no_repository: "ここはgitのリポジトリの中ではありません。リポジトリの中でprlaneを開いてください",
+    conflicts_no_base: "元になるブランチが見つかりません。prlane conflicts --baseで指定してください",
+    conflicts_no_remote: |host| format!("このリポジトリには、{host} のリモートがありません"),
+    conflicts_no_access: |repo| format!("このアカウントでは {repo} を見られません"),
+    conflicts_unknown: |name| format!("手元にないブランチかコミットです: {name}"),
+    conflicts_failed: |why| format!("gitが失敗しました: {why}"),
+    conflicts_footer: &[
+        ("jk", "スクロール"),
+        ("r", "もう一度調べる"),
+        ("esc", "閉じる"),
+    ],
+    cli_conflicts: "競合するブランチを、何も変えずに見つける",
+    cli_conflicts_after: "\
+例:
+  prlane conflicts                 手元のブランチどうしをすべて比べる
+  prlane conflicts HEAD            今のブランチに関わるものだけ
+  prlane conflicts --others --json ほかの人の開いているPRとも比べる
+gitでマージを試すだけで、ファイルやブランチは変えません。まだコミットして
+いない変更は対象外です。終了コードは、競合なしが0、ありが6、知らない名前が5、
+調べられなかったときが1です。",
+    cli_conflicts_branch: "このブランチに関わるものだけ。HEADは今のブランチ",
+    cli_conflicts_base: "マージ先のブランチ。省略するとoriginの既定のブランチ",
+    cli_conflicts_others: "ほかの人の開いているPRとも比べる。GitHubに聞き、100件ごとに1ポイント使う",
 };

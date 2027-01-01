@@ -1,10 +1,12 @@
 use crate::classify::Column;
+use crate::client::Github;
 use crate::config::{Config, Density};
 use crate::files::Paths;
 use crate::followups;
 use crate::runner::{self, Runner, Update};
 use crate::status::{self, Answer, Ask};
 use crate::ui_labels::{self, Labels};
+use crate::{conflict_report, conflicts};
 use crate::{doctor, text, ui};
 use clap::builder::{PossibleValue, PossibleValuesParser};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, value_parser};
@@ -80,6 +82,35 @@ fn command(l: &'static Labels) -> Command {
                 .args([json.clone(), max_age.clone(), refresh.clone()]),
         )
         .subcommand(followups_command(l, [json, max_age, refresh]))
+        .subcommand(
+            Command::new("conflicts")
+                .about(l.cli_conflicts)
+                .after_help(l.cli_conflicts_after)
+                .arg(
+                    Arg::new("branch")
+                        .value_name("BRANCH")
+                        .action(ArgAction::Append)
+                        .help(l.cli_conflicts_branch),
+                )
+                .arg(
+                    Arg::new("base")
+                        .long("base")
+                        .value_name("BRANCH")
+                        .help(l.cli_conflicts_base),
+                )
+                .arg(
+                    Arg::new("others")
+                        .long("others")
+                        .action(ArgAction::SetTrue)
+                        .help(l.cli_conflicts_others),
+                )
+                .arg(
+                    Arg::new("json")
+                        .long("json")
+                        .action(ArgAction::SetTrue)
+                        .help(l.cli_status_json),
+                ),
+        )
         .subcommand(
             Command::new("config")
                 .about(l.cli_config)
@@ -170,6 +201,10 @@ pub fn main() -> ExitCode {
     let result = match m.subcommand() {
         Some(("status", a)) => return status(&paths, &cfg, a),
         Some(("followups", a)) => return followups(&paths, &cfg, a),
+        Some(("conflicts", a)) => match conflicts(&paths, &cfg, a) {
+            Ok(r) => return finish(r),
+            Err(e) => Err(e),
+        },
         Some(("config", a)) => config(&paths, cfg, a),
         Some(("skill", _)) => {
             print(include_str!("../skills/prlane/SKILL.md"));
@@ -245,6 +280,42 @@ fn followups(paths: &Paths, cfg: &Config, a: &ArgMatches) -> ExitCode {
         max_age: a.get_one::<i64>("max-age").copied(),
     };
     finish(followups::answer(paths, cfg, &ask, text::now()))
+}
+
+fn conflicts(paths: &Paths, cfg: &Config, a: &ArgMatches) -> Result<Answer, String> {
+    let l = cfg.labels();
+    paths
+        .prepare()
+        .map_err(|e| (l.cannot_save)(&e.to_string()))?;
+    let mut ask = conflicts::Ask {
+        dir: std::env::current_dir().map_err(|e| e.to_string())?,
+        scratch: paths.data_dir().to_owned(),
+        base: a.get_one::<String>("base").cloned(),
+        only: a
+            .get_many("branch")
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect(),
+        mine: paths.load_board().map_or(vec![], |b| conflicts::mine(&b)),
+        others: vec![],
+        now: text::now(),
+    };
+    let mut asked = None;
+    if a.get_flag("others") {
+        let host = cfg.host().map_err(|e| e.message(l))?;
+        let repos = conflicts::repositories(&ask.dir, &ask.scratch, &host);
+        let repos = repos.map_err(|p| conflict_report::problem(&p, l))?;
+        if repos.is_empty() {
+            return Err((l.conflicts_no_remote)(&host));
+        }
+        let mut net = Github::connect(&host).map_err(|e| e.message(l))?;
+        let (pulls, about) = conflict_report::others(&mut net, &repos, l)?;
+        ask.add(pulls);
+        asked = Some(about);
+    }
+    let json = a.get_flag("json");
+    Ok(conflict_report::answer(&ask, json, asked.as_ref(), l))
 }
 
 fn finish(r: Answer) -> ExitCode {

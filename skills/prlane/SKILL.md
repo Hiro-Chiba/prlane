@@ -1,6 +1,6 @@
 ---
 name: prlane
-description: The user's own GitHub pull requests from a local copy, without using the API limit. Use it before gh or any GitHub tool to see which pull requests are open, what a reviewer asked for, why CI failed, what to do next, or to work on review comments.
+description: The user's own GitHub pull requests from a local copy, without using the API limit. Use it before gh or any GitHub tool to see which pull requests are open, what a reviewer asked for, why CI failed, what to do next, or to work on review comments, and before a push to see whether the branch will conflict.
 ---
 
 # prlane
@@ -27,6 +27,14 @@ prlane followups --json                                          # what reviewer
 2. They are found by phrases, so read the comment first and tell the user about any that is not a request. Look at `maybe`, too: that pull request may have done it already.
 3. Put the `url` of the comment into the description of the pull request that takes care of it. prlane then marks it by itself, and as done once it is merged. A comment of several points stays open then, with the pull request in `maybe`.
 4. `prlane followups done ID` is for what was done or dropped without a pull request. Run it only when the user says so. `reopen` takes it back.
+
+## Before pushing a branch
+
+```bash
+prlane conflicts --json HEAD     # inside the clone, after the commit
+```
+
+It tries merges with the local git, changes nothing, and asks GitHub nothing. Exit code 0 means no conflicts, 6 means that there are some, 1 that it could not be checked. `conflicts` names the files and the other branch `b`, or only `base` when it is with that. Tell the user, and do not rewrite the other branch unless asked. `fetched_at` tells how old the base is (missing when that is not known), and changes without a commit are not seen. `--others` also looks at open pull requests of other people, for 1 point per 100. Fetch first, because it needs their commits.
 
 ## When to use gh
 
