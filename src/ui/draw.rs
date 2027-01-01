@@ -3,6 +3,7 @@
 
 use crate::classify::Column;
 use crate::config::Density;
+use crate::conflict_report::{self, Tone as Said};
 use crate::digest::{SEP, people, without_prefix};
 use crate::model::{Detail, Note, Pr};
 use crate::status::card_line;
@@ -832,6 +833,7 @@ fn footer(p: &mut Pen, app: &App, area: Rect, now: Ts) {
             &with_more
         }
         Mode::Repos { .. } => l.repos_footer,
+        Mode::Conflicts { .. } => l.conflicts_footer,
         Mode::Help => &[],
         Mode::Board => l.footer,
     };
@@ -880,6 +882,37 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
                 ]);
             }
             (l.help_title.to_owned(), Tone::Green)
+        }
+        Mode::Conflicts { top: scroll } => {
+            let w = usize::from(inner);
+            let say = |tone, s: &str| -> Vec<Styled> {
+                let style = match tone {
+                    Said::Plain => plain,
+                    Said::Bad => t.fg(Tone::Red),
+                    Said::Good => t.fg(Tone::Green),
+                    Said::Quiet => muted,
+                };
+                let room = w.saturating_sub(4);
+                let indent = &s[..s.len() - s.trim_start().len()];
+                let all = wrap(s.trim_start(), room.max(1)).into_iter();
+                let all = all.map(|s| vec![(format!("{indent}{s}"), style)]);
+                all.collect()
+            };
+            lines = match &app.conflicts {
+                None => say(Said::Quiet, l.conflicts_checking),
+                Some(Err(e)) => say(Said::Bad, &conflict_report::problem(e, l)),
+                Some(Ok(r)) => {
+                    let all = conflict_report::lines(r, l, now, p.ascii).into_iter();
+                    all.flat_map(|(tone, s)| match s.as_str() {
+                        "" => vec![vec![]],
+                        s => say(tone, s),
+                    })
+                    .collect()
+                }
+            };
+            let page = usize::from(r.height.saturating_sub(2));
+            top = (*scroll).min(lines.len().saturating_sub(page));
+            (l.conflicts_title.to_owned(), Tone::Red)
         }
         Mode::Repos { list, at } => {
             let g = if p.ascii { &ASCII } else { &FINE };
@@ -976,7 +1009,7 @@ fn sheet(p: &mut Pen, app: &mut App, r: Rect, now: Ts) {
         }
     }
     // Keys pressed at the end must not have to be taken back.
-    if let Mode::Detail { top: at, .. } = &mut app.mode {
+    if let Mode::Detail { top: at, .. } | Mode::Conflicts { top: at } = &mut app.mode {
         *at = top;
     }
     app.anchors = anchors;
@@ -1233,6 +1266,7 @@ fn detail(app: &App, pr: &Pr, w: usize, now: Ts) -> (Vec<Linked>, Vec<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conflicts::Problem;
     use crate::model::{Board, Pulse};
     use crate::ui::app::Action;
     use crate::ui::app::tests::app;
@@ -1330,6 +1364,17 @@ mod tests {
                         text: "理由".repeat(30),
                     };
                     shot(&mut a, w, h, now, 0);
+                    for found in [
+                        None,
+                        Some(Err(Problem::NoGit)),
+                        Some(Ok(demo::conflicts(now))),
+                    ] {
+                        a.mode = Mode::Conflicts {
+                            top: usize::MAX / 2,
+                        };
+                        a.conflicts = found;
+                        shot(&mut a, w, h, now, 0);
+                    }
                 }
             }
         }
@@ -1443,6 +1488,102 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn conflicts_are_shown_as_soon_as_git_is_done() {
+        let now = text::now();
+        for lang in ui_labels::codes() {
+            let mut a = app(now);
+            a.labels = ui_labels::choose(Some(lang));
+            let l = a.labels;
+            let b = KeyEvent::from(KeyCode::Char('b'));
+            assert_eq!(a.key(b, now), Some(Action::FindConflicts));
+            let s = shot(&mut a, 100, 30, now, 0).join("\n");
+            assert!(
+                s.contains(l.conflicts_title) && s.contains(l.conflicts_checking),
+                "{s}"
+            );
+            for (key, what) in l.conflicts_footer {
+                assert!(s.contains(&format!("{key} {what}")), "{lang} {key}\n{s}");
+            }
+            a.set_conflicts(Ok(demo::conflicts(now)));
+            let s = shot(&mut a, 100, 30, now, 0).join("\n");
+            for want in [
+                "search-filter #142 × faster-list",
+                "  src/list/old.ts     modify/delete",
+                l.left_merged,
+                "color-settings",
+            ] {
+                assert!(s.contains(want), "{lang} {want}\n{s}");
+            }
+            assert!(!s.contains(l.conflicts_checking), "{s}");
+            a.set_conflicts(Err(Problem::NotARepository));
+            let s = shot(&mut a, 100, 30, now, 0).join("\n");
+            assert!(s.contains(l.conflicts_no_repository), "{lang}\n{s}");
+        }
+    }
+
+    /// Everything can be reached in a small window, and nothing beyond the end.
+    #[test]
+    fn conflicts_scroll_to_the_last_line_and_no_further() {
+        let now = text::now();
+        let mut a = app(now);
+        a.labels = ui_labels::choose(Some("en"));
+        let mut r = demo::conflicts(now);
+        let one = r.conflicts[0].files[0].clone();
+        r.conflicts[0].files = (0..40)
+            .map(|n| crate::conflicts::File {
+                path: format!("file-{n:02}"),
+                ..one.clone()
+            })
+            .collect();
+        a.set_conflicts(Ok(r));
+        a.mode = Mode::Conflicts { top: 0 };
+        let press = |a: &mut App, code| {
+            assert_eq!(a.key(KeyEvent::from(code), now), None);
+            let s = shot(a, 60, 14, now, 0).join("\n");
+            let Mode::Conflicts { top } = a.mode else {
+                panic!("closed")
+            };
+            (top, s)
+        };
+        let (_, s) = press(&mut a, KeyCode::Home);
+        assert!(
+            s.contains("file-00") && !s.contains("color-settings"),
+            "{s}"
+        );
+        let (end, s) = press(&mut a, KeyCode::Char('G'));
+        assert!(
+            s.contains("color-settings") && !s.contains("file-00"),
+            "{s}"
+        );
+        assert_eq!(press(&mut a, KeyCode::Char('j')).0, end);
+        let wheel = |kind| MouseEvent {
+            kind,
+            column: 5,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert_eq!(a.mouse(wheel(MouseEventKind::ScrollUp), 1_000), None);
+        assert_eq!(a.mode, Mode::Conflicts { top: end - 1 });
+        assert_eq!(a.mouse(wheel(MouseEventKind::ScrollDown), 2_000), None);
+        assert_eq!(a.mode, Mode::Conflicts { top: end });
+        assert_eq!(press(&mut a, KeyCode::PageDown).0, end);
+        assert_eq!(press(&mut a, KeyCode::Char('k')).0, end - 1);
+        let mut seen = String::new();
+        press(&mut a, KeyCode::Char('g'));
+        for _ in 0..20 {
+            seen += &press(&mut a, KeyCode::Char(' ')).1;
+        }
+        press(&mut a, KeyCode::Char('g'));
+        seen += &shot(&mut a, 60, 14, now, 0).join("\n");
+        for n in 0..40 {
+            assert!(seen.contains(&format!("file-{n:02}")), "{n}");
+        }
+        assert_eq!(press(&mut a, KeyCode::Char('g')).0, 0);
+        assert_eq!(press(&mut a, KeyCode::PageUp).0, 0);
+        assert_eq!(press(&mut a, KeyCode::Up).0, 0);
     }
 
     #[test]

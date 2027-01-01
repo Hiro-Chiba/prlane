@@ -14,8 +14,9 @@ No test talks to GitHub or touches personal settings.
 
 - **Rules.** `src/classify.rs` tries all 245,760 combinations of facts and checks what must always hold: every open or merged pull request has exactly one lane, "Ready to merge" is never said too early, and in review there is always someone or something to wait for.
 - **Fetching.** `src/engine.rs` runs against a simulated GitHub and covers paging, failures, rate limits, expired logins, and the points used in an hour.
+- **Conflicts.** `src/conflicts.rs` makes real repositories and compares its answers with `git merge`, also in repositories with random changes. `PRLANE_RANDOM_REPOS=60 cargo test it_agrees` tries more of them. Files, index, branches, and objects are compared before and after.
 - **Screen.** Drawing is checked at many sizes, in every language, with and without ASCII.
-- **Terminal.** `tests/terminal_e2e.py` runs the real binary in a PTY against `tests/fake_github.py`. It covers live updates, two windows sharing one fetcher, a killed fetcher, a broken connection, exclusions, the way of an agent from the list to the code, settings and notes that reach an open window, `status`, `watch`, hostile titles, missing logins, clicks, windows that change their size, a rainbow that rests in the background, and the restored terminal. It uses only the Python standard library and needs Unix.
+- **Terminal.** `tests/terminal_e2e.py` runs the real binary in a PTY against `tests/fake_github.py`. It covers live updates, two windows sharing one fetcher, a killed fetcher, a broken connection, exclusions, the way of an agent from the list to the code, settings and notes that reach an open window, conflicts between branches in a clone that stays as it is, `status`, `watch`, hostile titles, missing logins, clicks, windows that change their size, a rainbow that rests in the background, and the restored terminal. It uses only the Python standard library and needs Unix.
 
 ## Queries
 
@@ -30,7 +31,7 @@ PRLANE_SAMPLES=target/samples cargo test --test real_shape -- --ignored
 
 The last command reads answers generated from the schema, to catch fields of another type.
 
-The real cost can only be measured with a real account. `prlane doctor` prints it.
+The real cost can only be measured with a real account. `prlane doctor` prints it, except for `conflicts --others`, which prints its own as `points` with `--json`.
 
 ## Measurements
 

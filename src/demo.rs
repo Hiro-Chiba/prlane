@@ -2,6 +2,7 @@
 
 use crate::classify::{Ci, Decision, Mergeability, PrState};
 use crate::config::Scope;
+use crate::conflicts::{Clash, File, Left, Report, Side, Why};
 use crate::model::{Board, Check, Detail, FILE_VERSION, Followup, Note, Pr, Pulse, Who};
 use crate::store::Store;
 use crate::talk::{Item, Kind, Said, State, Talk, Text, Verdict};
@@ -281,6 +282,43 @@ pub fn talk(pr: &Pr, now: Ts, l: &Labels) -> Option<Talk> {
         items,
         ..Talk::default()
     })
+}
+
+/// What `b` shows, as if the branches of `web-app` were here.
+pub fn conflicts(now: Ts) -> Report {
+    let side = |branch: &str, pr| Side {
+        branch: branch.into(),
+        pr,
+        ..Side::default()
+    };
+    let file = |path: &str, kind: &str| File {
+        path: path.into(),
+        kind: kind.into(),
+    };
+    Report {
+        base: "origin/main".into(),
+        fetched_at: Some(now - 2 * HOUR),
+        branches: vec![
+            side("search-filter", Some(142)),
+            side("invite-form", Some(139)),
+            side("faster-list", None),
+        ],
+        pairs: 3,
+        conflicts: vec![Clash {
+            a: side("search-filter", Some(142)),
+            b: Some(side("faster-list", None)),
+            base: "origin/main".into(),
+            files: vec![
+                file("src/list/filter.ts", "content"),
+                file("src/list/old.ts", "modify/delete"),
+            ],
+        }],
+        left_out: vec![Left {
+            side: side("color-settings", None),
+            why: Why::Merged,
+            named: false,
+        }],
+    }
 }
 
 /// How many different boards `scene` has.

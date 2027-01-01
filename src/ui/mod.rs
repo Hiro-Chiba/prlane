@@ -8,6 +8,7 @@ mod number;
 mod theme;
 
 use crate::config::Config;
+use crate::conflicts::{self, Ask, Problem, Pull, Report};
 use crate::files::{Local, Paths};
 use crate::model::Pr;
 use crate::runner::{Cmd, Runner, Update};
@@ -32,6 +33,7 @@ enum Signal {
     Terminal(Event),
     News(Update),
     Failed(String),
+    Conflicts(Result<Report, Problem>),
     Quit,
 }
 
@@ -41,11 +43,14 @@ trait Outside {
     fn talk(&self, pr: &Pr) -> Option<Talk>;
     fn save_config(&mut self, edit: &app::ConfigEdit, cfg: &Config) -> Result<(), String>;
     fn edit_local(&mut self, edit: app::LocalEdit, local: &mut Local) -> io::Result<()>;
+    /// Answers with a signal, because git may take a while.
+    fn find_conflicts(&self, mine: Vec<Pull>);
 }
 
 struct Live {
     paths: Paths,
     commands: Sender<Cmd>,
+    news: Sender<Signal>,
 }
 
 impl Outside for Live {
@@ -69,10 +74,27 @@ impl Outside for Live {
         *local = self.paths.edit_local(text::now(), |l| edit.apply(l))?;
         Ok(())
     }
+    fn find_conflicts(&self, mine: Vec<Pull>) {
+        let (news, scratch) = (self.news.clone(), self.paths.data_dir().to_owned());
+        std::thread::spawn(move || {
+            let found = std::env::current_dir()
+                .map_err(Problem::from)
+                .and_then(|dir| {
+                    conflicts::check(&Ask {
+                        dir,
+                        scratch,
+                        mine,
+                        now: text::now(),
+                        ..Ask::default()
+                    })
+                });
+            let _ = news.send(Signal::Conflicts(found));
+        });
+    }
 }
 
 /// Nothing leaves the demo.
-struct Demo(&'static Labels);
+struct Demo(&'static Labels, Sender<Signal>);
 
 impl Outside for Demo {
     fn refresh(&mut self) {}
@@ -85,6 +107,10 @@ impl Outside for Demo {
     fn edit_local(&mut self, edit: app::LocalEdit, local: &mut Local) -> io::Result<()> {
         edit.apply(local);
         Ok(())
+    }
+    fn find_conflicts(&self, _: Vec<Pull>) {
+        let found = demo::conflicts(text::now());
+        let _ = self.1.send(Signal::Conflicts(Ok(found)));
     }
 }
 
@@ -116,7 +142,11 @@ pub fn run(paths: Paths, cfg: Config, host: String) -> Result<(), String> {
         }
     });
     let local = paths.load_local();
-    let live = Live { paths, commands };
+    let live = Live {
+        paths,
+        commands,
+        news: tx.clone(),
+    };
     let mut app = App::new(cfg.clone(), Theme::detect(cfg.ascii), local);
     app.opened_at = opened_at;
     screen(app, live, tx, rx)
@@ -157,7 +187,8 @@ pub fn demo(cfg: Config, merged: Option<u32>) -> Result<(), String> {
         }
     });
     let theme = Theme::detect(cfg.ascii);
-    screen(App::new(cfg, theme, Local::default()), Demo(l), tx, rx)
+    let outside = Demo(l, tx.clone());
+    screen(App::new(cfg, theme, Local::default()), outside, tx, rx)
 }
 
 fn screen(
@@ -276,6 +307,7 @@ fn events(
         while let Some(s) = signal {
             match s {
                 Signal::Quit => return Ok(()),
+                Signal::Conflicts(found) => app.set_conflicts(found),
                 Signal::Failed(e) => app.pulse.error = Some((app.labels.cannot_save)(&e)),
                 Signal::News(Update::Board(b)) => app.set_board(b, text::now()),
                 Signal::News(Update::Pulse(p)) => app.pulse = p,
@@ -332,6 +364,7 @@ fn act(
         Action::Quit => return Ok(false),
         Action::Suspend => suspend(term, app.cfg.mouse)?,
         Action::Refresh => outside.refresh(),
+        Action::FindConflicts => outside.find_conflicts(conflicts::mine(&app.board)),
         Action::Open(url) => {
             if let Err(url) = open(&url, &app.board.host) {
                 app.say((app.labels.cannot_open)(&url), now);

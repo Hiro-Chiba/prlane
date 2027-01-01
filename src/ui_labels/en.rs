@@ -150,6 +150,7 @@ pub const LABELS: Labels = Labels {
         ("u", "undo the last exclusion"),
         ("e", "choose repositories to exclude"),
         ("c", "change the spacing: auto, compact, roomy"),
+        ("b", "conflicts between your branches, found by git here"),
         ("r", "refresh now"),
         ("q", "quit"),
     ],
@@ -306,4 +307,38 @@ Exit codes:
     doctor_ok: "The current update interval fits in the rate limit",
     doctor_tight: "Little of the rate limit is left, so updates slow down until the reset",
     doctor_data: |dir| format!("Data: {dir}"),
+
+    conflicts_title: "Conflicts between branches",
+    conflicts_checking: "Trying the merges...",
+    conflicts_checked: |n, base| format!("{} against {base}", plural(n, "branch", "branches")),
+    conflicts_fetched: |age| format!("fetched {age}"),
+    conflicts_none: "No conflicts",
+    conflicts_left_out: "Not compared:",
+    left_merged: "already merged",
+    left_gone: "deleted on GitHub",
+    left_old: "not touched for 30 days",
+    left_too_many: "beyond the newest 50",
+    left_not_fetched: "not on this machine, run git fetch",
+    left_cannot_compare: "git cannot compare",
+    conflicts_no_git: "git was not found",
+    conflicts_old_git: |v| format!("git 2.39 or newer is needed. This is {v}"),
+    conflicts_no_repository: "This folder is not in a git repository. Start prlane inside one",
+    conflicts_no_base: "The main branch was not found. Name it with prlane conflicts --base",
+    conflicts_no_remote: |host| format!("No remote of this repository is on {host}"),
+    conflicts_no_access: |repo| format!("GitHub shows no repository {repo} to this account"),
+    conflicts_unknown: |name| format!("No such branch or commit here: {name}"),
+    conflicts_failed: |why| format!("git failed: {why}"),
+    conflicts_footer: &[("jk", "scroll"), ("r", "check again"), ("esc", "close")],
+    cli_conflicts: "Find branches that will conflict, without changing anything",
+    cli_conflicts_after: "\
+Examples:
+  prlane conflicts                 All your local branches with each other
+  prlane conflicts HEAD            Only what concerns the current branch
+  prlane conflicts --others --json Also the open pull requests of other people
+It tries the merges with git and leaves your files and branches alone. What is
+not committed yet is not seen. Exit code 0 means no conflicts, 6 means that there
+are some, 5 that a name is not known here, and 1 that it could not be checked.",
+    cli_conflicts_branch: "Only what concerns this branch. HEAD is the current one",
+    cli_conflicts_base: "The branch they go to, if it is not the default one of origin",
+    cli_conflicts_others: "Also compare with open pull requests of others. Asks GitHub, 1 point for every 100",
 };

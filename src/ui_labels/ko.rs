@@ -151,6 +151,7 @@ pub const LABELS: Labels = Labels {
         ("u", "마지막 제외 실행 취소"),
         ("e", "제외할 리포지토리 선택"),
         ("c", "간격 변경(자동, 좁게, 넓게)"),
+        ("b", "내 브랜치끼리의 충돌을 확인(로컬 git만 사용)"),
         ("r", "지금 새로 고침"),
         ("q", "끝내기"),
     ],
@@ -285,4 +286,38 @@ pub const LABELS: Labels = Labels {
     doctor_ok: "현재 업데이트 간격은 속도 제한 안에 들어갑니다",
     doctor_tight: "속도 제한이 얼마 남지 않아 재설정될 때까지 업데이트 간격을 늘립니다",
     doctor_data: |dir| format!("데이터: {dir}"),
+
+    conflicts_title: "브랜치 간 충돌",
+    conflicts_checking: "병합을 시험하는 중...",
+    conflicts_checked: |n, base| format!("브랜치 {n}개, 기준: {base}"),
+    conflicts_fetched: |age| format!("{age}에 fetch"),
+    conflicts_none: "충돌 없음",
+    conflicts_left_out: "비교하지 않은 것:",
+    left_merged: "이미 병합됨",
+    left_gone: "GitHub에서 삭제됨",
+    left_old: "30일 넘게 변경 없음",
+    left_too_many: "최신 50개에 들지 않음",
+    left_not_fetched: "로컬에 없음(git fetch 필요)",
+    left_cannot_compare: "git으로 비교할 수 없음",
+    conflicts_no_git: "git을 찾을 수 없습니다",
+    conflicts_old_git: |v| format!("git 2.39 이상이 필요합니다. 현재: {v}"),
+    conflicts_no_repository: "이 폴더는 git 리포지토리 안이 아닙니다. 리포지토리 안에서 prlane 명령을 실행하세요",
+    conflicts_no_base: "기준 브랜치를 찾을 수 없습니다. prlane conflicts --base 옵션으로 지정하세요",
+    conflicts_no_remote: |host| format!("이 리포지토리에 연결된 원격이 없습니다: {host}"),
+    conflicts_no_access: |repo| format!("이 계정으로 볼 수 없는 리포지토리입니다: {repo}"),
+    conflicts_unknown: |name| format!("로컬에 없는 브랜치 또는 커밋입니다: {name}"),
+    conflicts_failed: |why| format!("git 실패: {why}"),
+    conflicts_footer: &[("jk", "스크롤"), ("r", "다시 확인"), ("esc", "닫기")],
+    cli_conflicts: "아무것도 바꾸지 않고 충돌할 브랜치 찾기",
+    cli_conflicts_after: "\
+예:
+  prlane conflicts                 로컬 브랜치를 모두 서로 비교
+  prlane conflicts HEAD            현재 브랜치와 관련된 것만
+  prlane conflicts --others --json 다른 사람의 열린 PR과도 비교
+git으로 병합을 시험할 뿐, 파일과 브랜치는 바꾸지 않습니다. 아직 커밋하지 않은
+변경은 보지 않습니다. 종료 코드: 충돌 없음 0, 있음 6, 모르는 이름 5,
+확인하지 못함 1.",
+    cli_conflicts_branch: "이 브랜치와 관련된 것만. HEAD는 현재 브랜치",
+    cli_conflicts_base: "병합할 브랜치. 생략하면 origin의 기본 브랜치",
+    cli_conflicts_others: "다른 사람의 열린 PR과도 비교. GitHub에 물으며 100개마다 1포인트",
 };

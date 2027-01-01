@@ -73,6 +73,14 @@ pub const DETAIL: &str = "query Detail($ids: [ID!]!, $threads: Int!) { nodes(ids
      fragment Reviewer on RequestedReviewer { __typename ... on User { login } ... on Bot { login } \
        ... on Mannequin { login } ... on Team { name } ... on EnterpriseTeam { name } }";
 
+/// The open pull requests of one repository. Only for `conflicts --others`.
+pub const OTHERS: &str = "query Others($owner: String!, $name: String!, $after: String) { \
+     viewer { login } repository(owner: $owner, name: $name) { \
+       pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) { \
+         pageInfo { hasNextPage endCursor } \
+         nodes { number title url headRefOid headRefName baseRefName author { __typename login } } } } \
+     rateLimit { cost limit remaining resetAt } }";
+
 pub const CHECKS: &str = "query Checks($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { id \
      statusCheckRollup { contexts(first: 100) { nodes { __typename \
        ... on CheckRun { name conclusion detailsUrl } \
@@ -198,6 +206,46 @@ pub struct NodesData<T> {
     /// `null` when it is gone or hidden. In the order of the ids asked for.
     pub nodes: Vec<Option<T>>,
     pub rate_limit: Option<RateLimit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OthersData {
+    pub viewer: Viewer,
+    /// `null` when it is not there for this account.
+    pub repository: Option<OpenPulls>,
+    pub rate_limit: Option<RateLimit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenPulls {
+    pub pull_requests: OtherPage,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherPage {
+    pub page_info: PageInfo,
+    #[serde(deserialize_with = "present")]
+    pub nodes: Vec<OtherPull>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherPull {
+    pub number: u32,
+    #[serde(deserialize_with = "de_clean")]
+    pub title: String,
+    #[serde(deserialize_with = "de_clean")]
+    pub url: String,
+    pub head_ref_oid: String,
+    #[serde(deserialize_with = "de_clean")]
+    pub head_ref_name: String,
+    #[serde(deserialize_with = "de_clean")]
+    pub base_ref_name: String,
+    /// `null` when the account was deleted.
+    pub author: Option<Actor>,
 }
 
 #[derive(Debug, Deserialize)]

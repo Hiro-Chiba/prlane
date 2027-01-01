@@ -147,6 +147,7 @@ pub const LABELS: Labels = Labels {
         ("u", "撤销上一次排除"),
         ("e", "选择要排除的仓库"),
         ("c", "更改间距: 自动、紧凑、宽松"),
+        ("b", "检查自己分支之间的冲突 (仅用本地 git)"),
         ("r", "立即刷新"),
         ("q", "退出"),
     ],
@@ -278,4 +279,37 @@ pub const LABELS: Labels = Labels {
     doctor_ok: "当前更新间隔在速率限制之内",
     doctor_tight: "速率限制余量不足，重置前会放慢更新",
     doctor_data: |dir| format!("数据: {dir}"),
+
+    conflicts_title: "分支之间的冲突",
+    conflicts_checking: "正在试合并...",
+    conflicts_checked: |n, base| format!("{n} 个分支与 {base} 比较"),
+    conflicts_fetched: |age| format!("{age} fetch"),
+    conflicts_none: "没有冲突",
+    conflicts_left_out: "未比较:",
+    left_merged: "已合并",
+    left_gone: "已在 GitHub 上删除",
+    left_old: "30 天没有改动",
+    left_too_many: "不在最新的 50 个之内",
+    left_not_fetched: "本机没有，请运行 git fetch",
+    left_cannot_compare: "git 无法比较",
+    conflicts_no_git: "找不到 git",
+    conflicts_old_git: |v| format!("需要 git 2.39 或更新版本。当前: {v}"),
+    conflicts_no_repository: "此文件夹不在 git 仓库中。请在仓库内打开 prlane",
+    conflicts_no_base: "找不到主分支。请用 prlane conflicts --base 指定",
+    conflicts_no_remote: |host| format!("此仓库没有 {host} 上的远程仓库"),
+    conflicts_no_access: |repo| format!("此账号看不到仓库 {repo}"),
+    conflicts_unknown: |name| format!("本机没有这个分支或提交: {name}"),
+    conflicts_failed: |why| format!("git 出错: {why}"),
+    conflicts_footer: &[("jk", "滚动"), ("r", "重新检查"), ("esc", "关闭")],
+    cli_conflicts: "找出会冲突的分支，不做任何改动",
+    cli_conflicts_after: "\
+示例:
+  prlane conflicts                 所有本地分支互相比较
+  prlane conflicts HEAD            只看与当前分支有关的
+  prlane conflicts --others --json 也与其他人打开的 PR 比较
+只用 git 试合并，不会改动你的文件和分支。尚未提交的改动不在其中。
+退出码: 没有冲突为 0，有冲突为 6，名称未知为 5，无法检查为 1。",
+    cli_conflicts_branch: "只看与此分支有关的。HEAD 是当前分支",
+    cli_conflicts_base: "目标分支。省略时为 origin 的默认分支",
+    cli_conflicts_others: "也与其他人打开的 PR 比较。会询问 GitHub，每 100 个 1 点",
 };
