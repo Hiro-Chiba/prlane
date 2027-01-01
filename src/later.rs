@@ -954,6 +954,7 @@ fn hit(sentence: &[char], phrases: &Phrases, voice: Voice) -> Option<usize> {
         let before = words(p.from.saturating_sub(tongues::FAR), p.from);
         let phrase = words(p.from, p.to + 1);
         let behind = words(p.to + 1, sentence.len().min(p.to + 1 + tongues::FAR));
+        let promised = |t| tongues::promised(t, voice, &before, &phrase, &behind, asks);
         // "An extra PR" is German and English.
         let english = p.tongues == 0 || p.phrase == "extrapr";
         let near = || words(p.from.saturating_sub(BEFORE), p.from);
@@ -966,7 +967,7 @@ fn hit(sentence: &[char], phrases: &Phrases, voice: Voice) -> Option<usize> {
         }
         if p.tongues != 0 {
             return !tongues::taken_back(p.tongues, &before, &phrase, &behind, asks)
-                && (voice == Voice::Theirs || english && counts());
+                && (voice == Voice::Theirs || promised(p.tongues) || english && counts());
         }
         if done_or_not_wanted(&p.behind) || is_no_request(&p.phrase, &near(), &p.behind) {
             return false;
@@ -975,7 +976,8 @@ fn hit(sentence: &[char], phrases: &Phrases, voice: Voice) -> Option<usize> {
             true => *by_letters,
             false => 0,
         };
-        !tongues::taken_back(other, &before, &phrase, &behind, asks) && counts()
+        !tongues::taken_back(other, &before, &phrase, &behind, asks)
+            && (counts() || other != 0 && promised(other))
     };
     let places = places(sentence, phrases).into_iter();
     places.filter(wanted).map(|p| p.from).min()
@@ -1115,12 +1117,12 @@ fn is_no_request(phrase: &str, before: &str, behind: &str) -> bool {
 /// Whether a text only says yes, or that something next to it can wait.
 pub fn only_agrees(text: &str, phrases: &Phrases) -> bool {
     let (rest, tongues) = without_phrases(text, phrases);
-    only_agrees_here(&rest) || tongues::only_agrees(tongues, &rest)
+    only_agrees_here(&rest) || tongues::only_agrees(tongues, &rest, false)
 }
 
 /// Each phrase leaves a blank. Their languages are the ones to read the rest in:
 /// "no" says no in most of them, and "in the" in Portuguese.
-fn without_phrases(text: &str, phrases: &Phrases) -> (String, Tongues) {
+pub fn without_phrases(text: &str, phrases: &Phrases) -> (String, Tongues) {
     let mut chars: Vec<char> = text.chars().collect();
     let mut tongues = 0;
     for p in places(&chars, phrases) {

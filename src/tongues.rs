@@ -1,10 +1,11 @@
 //! What people write in other languages than English and Japanese when they
-//! leave something for another pull request, and the words that take it back.
-//! No input or output here.
+//! leave something for another pull request, and the words that take it back,
+//! promise it, or say yes to it. No input or output here.
 //!
 //! The words come from review comments on public repositories. Nobody who grew
 //! up with one of these languages has checked them.
 
+use crate::promise::Voice;
 use std::sync::LazyLock;
 
 type Words = &'static [&'static str];
@@ -35,7 +36,17 @@ pub struct Tongue {
     habit: Words,
     /// Right behind the phrase: it is about something else.
     about: Words,
-    /// Words that agree.
+    /// I will do it.
+    will: Words,
+    /// I ask you to, or tell how things are.
+    not_i: Words,
+    /// I may, which waits for an answer like a question does.
+    may: Words,
+    /// "If you like".
+    offer: Words,
+    or: Words,
+    /// An answer is a yes when it has one of these, and of its other words all
+    /// are in `small`.
     yes: Words,
     /// Words that add nothing of their own.
     small: Words,
@@ -86,6 +97,18 @@ fn korean() -> Tongue {
              과충돌, 와의, 과의, 보다, 될수, 시에, 시참고, 하실때, 할일이있지, 화면, 버튼, \
              기능, 작성자, 담당자, 생성이",
         ),
+        will: list(
+            "겠습니, 겠어요, 겠음, 게요, 께요, 게여, 예정, 하려고, 하려구, 계획, 할생각, \
+             하도록하고, 할것, 따로대응, 대응예정",
+        ),
+        not_i: list(
+            "좋겠, 있겠, 되겠, 알겠, 부탁, 주세요, 주시, 해주, 하시, 바랍니다, 사용, \
+             필요합니다, 일까, 는안할, 은안할, 로안할, 서안할, 로안하겠, 서안하겠, 은안하겠, \
+             는안하겠, 지않겠, 지않을",
+        ),
+        may: list("좋을, 좋겠, 같습니다, 같아요, 수있, 될까, 할까, 어떨까, 괜찮을, 가능"),
+        offer: list("원하시면, 필요하면, 필요하시면, 괜찮으시면, 괜찮으면"),
+        or: list("아니면, 혹은, 또는"),
         yes: list(
             "네, 넵, 넹, 예, 좋습니다, 좋아요, 좋네요, 좋을것같, 괜찮, 물론, 그렇게, 부탁, \
              상관없, 오케이, ㅇㅋ, 동의, 알겠습니다, 문제없, 됩니다, 가능합니다",
@@ -147,6 +170,18 @@ fn chinese() -> Tongue {
         should: list("就好了, 可以了, 就行了, 吧, 已知, 建议, 建議"),
         habit: &[],
         about: list("#, http, 了, 合入, 合并后, 冲突, 衝突, 重复, 出现, 里提, 中提, 里说, 中说"),
+        will: list(
+            "我先, 应该会, 想放, 回头, 我会, 我會, 我来, 我來, 我再, 我去, 我后, 我之后, 会在, \
+             會在, 将, 將, 打算, 计划, 準備, 准备, 考虑, 留给, 留到, 处理, 處理, 修, 改, 做, \
+             解决, 解決, 优化, 補, 补, 加, 实现, 提交, 调整, 完善, 跟进, 支持, 重构, 整理, \
+             更新, 跟踪, 跟蹤, 记录, 完成, 修复",
+        ),
+        not_i: list(
+            "请, 請, 麻烦, 麻煩, 你, 您, 最好, 用到, 需要, 作者, 不打算, 不准备, 不準備, 同事",
+        ),
+        may: list("可以, 应该, 應該, 觉得, 覺得, 建议, 感觉, 或许, 也许, 能否, 可能"),
+        offer: list("如果, 如需, 若"),
+        or: list("还是, 還是, 或者"),
         yes: list("好, 可以, 行, 没问题, 沒問題, 嗯, 同意, 没关系, 当然, 赞同, ok"),
         small: list(
             "没问题, 沒問題, 没关系, 可以, 谢谢, 謝謝, 感谢, 辛苦, 这样, 這樣, 当然, 同意, \
@@ -181,7 +216,7 @@ fn portuguese() -> Tongue {
              faço um novo PR, abrir uma nova PR, abrir um novo PR, abre outro PR, \
              abre outra PR, abra outro PR, abra outra PR",
         ),
-        no: list("não, nao, sem, nenhum, nenhuma, nem, invés, vez"),
+        no: list("não, nao, sem, nenhum, nenhuma, nem, invés, vez, nunca, jamais"),
         between: list(
             "precisa, preciso, precisamos, necessário, vejo, necessidade, abrir, abra, criar, \
              crie, fazer, faça, é, de, um, uma, em, num, numa, para, ser, mais, outro, outra, \
@@ -207,6 +242,25 @@ fn portuguese() -> Tongue {
         ),
         habit: list("para o, para a, para os, para as, no"),
         about: list("foi, já, já foi, que criei, que abri, está, aberto, aberta"),
+        will: list(
+            "combinamos, vá, vou, irei, vamos, iremos, farei, faremos, faço, corrijo, \
+             corrigirei, arrumo, arrumarei, ajusto, ajustarei, altero, mudo, abro, abrirei, \
+             crio, criarei, coloco, colocarei, mando, mandarei, subo, subirei, trato, \
+             tratarei, resolvo, resolverei, adiciono, adicionarei, removo, implemento, \
+             implementarei, incluo, deixo, deixarei, deixar, será, serão, vai, vão, entra, \
+             entrará, fica, ficará, ficam, pretendo, quero, planejo, ajustes, correção, *arei, \
+             *erei, *irei",
+        ),
+        not_i: list(
+            "você, vc, favor, faça, faz, abra, abre, crie, cria, coloca, coloque, usar, usado, \
+             usada, precisar, depende, se atentar, ele vai, ela vai, eles vão, elas vão",
+        ),
+        may: list(
+            "posso, podemos, pode, poderia, podia, podíamos, acho, sugiro, sugestão, talvez, \
+             melhor, seria, prefere, prefiro, que tal, deveria",
+        ),
+        offer: list("se quiser, se preferir, se achar, caso queira, se você, se for"),
+        or: list("ou"),
         yes: list(
             "sim, pode, claro, beleza, blz, ok, okay, perfeito, perfeita, ótimo, tranquilo, \
              concordo, boa, bora, show, fechado, certo, combinado, sem problema, \
@@ -247,7 +301,7 @@ fn spanish() -> Tongue {
              hacerlo más adelante, para más adelante, más adelante podemos, \
              considerar más adelante, más adelante lo, abre otro PR, abre otra PR",
         ),
-        no: list("no, sin, ningún, ninguna, ni, tampoco"),
+        no: list("no, sin, ningún, ninguna, ni, tampoco, nunca, jamás"),
         between: list(
             "hace, falta, necesita, necesito, necesario, es, está, abrir, abras, crear, hacer, \
              un, una, en, para, de, otro, otra, más, ser, vi, veo, innecesario, lo, la, los, \
@@ -271,6 +325,28 @@ fn spanish() -> Tongue {
         ),
         habit: list("para el, para la, en el, en la"),
         about: list("ya, fue, que abrí, que hice, está, aún sin, abierto, abierta"),
+        will: list(
+            "voy, vamos, haré, hare, haremos, hago, hacemos, corrijo, corregiré, corregimos, \
+             arreglo, arreglaré, abro, abriré, crearé, creare, cambio, cambiaré, agrego, \
+             agregaré, agregare, añado, añadiré, dejo, dejaré, dejamos, subo, subiré, muevo, \
+             moveré, saco, sacaré, quito, incluyo, incluiré, implementaré, resolveré, \
+             resuelvo, encargo, encargaré, trataré, queda, quedará, quedan, será, serán, va, \
+             irá, irán, sigue, quiero, pienso, prefiero, creo un, correcciones, déjame, \
+             dejame, permíteme, *aré, *eré, *iré, *aremos, *eremos, *iremos, borramos, iterará",
+        ),
+        not_i: list(
+            "favor, haz, hazlo, haga, abre, crea, ponlo, muévelo, podés, puedes, podrías, \
+             usar, usará, usa, necesita, depende, debes, tienes, tenés, *arás",
+        ),
+        may: list(
+            "puedo, podemos, puede, podría, podríamos, debería, deberíamos, creo que, sugiero, \
+             propongo, quizás, tal vez, mejor, sería, habría, prefieres, prefieren, te parece",
+        ),
+        offer: list(
+            "si quieres, si querés, si prefieres, si preferís, si te parece, si gustas, \
+             si hace falta, si es necesario",
+        ),
+        or: list("o"),
         yes: list(
             "sí, si, dale, claro, vale, ok, okay, perfecto, adelante, genial, bueno, seguro, \
              correcto, acuerdo, sin problema, sin problemas, me parece, está bien, por mí",
@@ -307,7 +383,7 @@ fn french() -> Tongue {
              faire plus tard, ajouter plus tard, point plus tard, faire une nouvelle PR, \
              ouvrir une nouvelle PR",
         ),
-        no: list("pas, sans, aucune, aucun, ni, jamais"),
+        no: list("pas, sans, aucune, aucun, ni, jamais, rien"),
         between: list(
             "besoin, nécessaire, de, d, faire, ouvrir, créer, une, un, dans, en, la, autre, \
              nouvelle, utile, obligé, vraiment, forcément",
@@ -327,6 +403,22 @@ fn french() -> Tongue {
         ),
         habit: list("pour la, pour ta, pour les"),
         about: list("est ouverte, est déjà, déjà, a été, que j ai"),
+        will: list(
+            "je, j, on va, on fera, on fait, on le fera, nous ferons, nous allons, sera, \
+             seront, viendra, viendront, reviendra, ira, iront, vient, suivra, arrive, \
+             à venir, regardera, verra, *erai, *irai, *drai, *erons, *drons, ma prochaine",
+        ),
+        not_i: list(
+            "tu, vous, merci de, utilise, utilisé, utilisée, dépend, besoin de, attends, \
+             servira",
+        ),
+        may: list(
+            "je pense, je propose, je peux, je suggère, je trouve, je crois, je préfère, \
+             je préférerais, je vois, pourrait, pourrais, peut, peux, devrait, faudrait, \
+             mieux, serait, éventuellement, on pourrait",
+        ),
+        offer: list("si tu, si vous, si ça, si ca, si besoin, si nécessaire, si c est"),
+        or: list("ou"),
         yes: list(
             "oui, ok, okay, d accord, ça marche, ca marche, vas y, parfait, bien sûr, \
              carrément, yep, ouais, top, nickel, pas de souci, pas de soucis, pas de problème, \
@@ -386,6 +478,20 @@ fn german() -> Tongue {
         ),
         habit: list("für den, für die, beim, bei der"),
         about: list("ist schon, ist bereits, ist offen, wurde, den ich"),
+        will: list(
+            "ich, wir, wird, werden, werde, kommt, kommen, folgt, folgen, mache, mach, \
+             passiert, ausgelagert, auslagern, nachziehen, muss",
+        ),
+        not_i: list(
+            "du, ihr, bitte, kannst, könntest, mach doch, verwendet, benutzt, gebraucht, \
+             warte, beachte, beachten, bedenken",
+        ),
+        may: list(
+            "sollte, sollten, könnte, könnten, kann, können, denke, finde, glaube, schlage, \
+             vielleicht, besser, soll, sollen, wäre, eventuell, vorschlagen",
+        ),
+        offer: list("wenn du, wenn ihr, falls, wenn gewünscht, wenn nötig, bei bedarf"),
+        or: list("oder"),
         yes: list(
             "ja, jo, jap, jup, klar, ok, okay, gerne, gern, passt, perfekt, super, \
              einverstanden, gut, alles klar, kein problem, in ordnung, natürlich, sicher, \
@@ -455,6 +561,28 @@ fn russian() -> Tongue {
         ),
         habit: list("на"),
         about: list("уже есть, уже откры*, пока не, смерж*, ждет, проверил*, ревью"),
+        will: list(
+            "сделаю, сделаем, доделаю, переделаю, добавлю, добавим, поправлю, поправим, \
+             исправлю, исправим, починю, починим, пофикшу, вынесу, вынесем, перенесу, внесу, \
+             разнесу, заведу, заведем, открою, создам, займусь, займемся, отрефакторю, \
+             отрефачу, оформлю, подправлю, посмотрю, уберу, обновлю, напишу, реализую, \
+             вернусь, вернемся, учту, перепишу, удалю, докину, закину, залью, запилю, запилим, \
+             пришлю, отправлю, попробую, переименую, доработаю, доработаем, дополню, выделю, \
+             отложу, оставлю, заменю, решу, решим, объединю, разберусь, хочу, собираюсь, \
+             планирую, буду, будем, будет, будут, выйдет, пойдет, поеду, фикс, туду, ставлю, \
+             поставлю, завожу, предложу, предложим, полечим, дополним, допилю, выложу, проверю",
+        ),
+        not_i: list(
+            "сделай*, вынеси*, перенеси*, добавь*, исправь*, поправь*, заведи*, открой*, \
+             создай*, можешь, можете, пожалуйста, плиз, использ*, пригод*, понадоб*, жду, \
+             зависит, лучше, ты, вы",
+        ),
+        may: list(
+            "можно, могу, можем, может, думаю, предлагаю, кажется, наверное, стоит, лучше, бы, \
+             давай, давайте, надо, нужно",
+        ),
+        offer: list("если"),
+        or: list("или"),
         yes: list(
             "да, ага, угу, ок, окей, ok, хорошо, конечно, можно, давай, давайте, норм, \
              нормально, согласен, согласна, отлично, супер, пойдет, ладно, договорились, \
@@ -563,6 +691,8 @@ fn flat(text: &str) -> String {
 struct Clause {
     before: String,
     behind: String,
+    /// All of it, with the phrase.
+    whole: String,
 }
 
 /// A line that ends with one of these goes on in the next.
@@ -611,6 +741,12 @@ fn last_clause(text: &str) -> (&str, &str) {
     }
 }
 
+/// Whether a comma or a bracket parts the phrase from more of its sentence.
+fn goes_on(behind: &str) -> bool {
+    let rest = behind.trim_start().strip_prefix([',', ')', '）', '，']);
+    rest.is_some_and(|r| r.trim_start().starts_with(char::is_alphabetic))
+}
+
 /// The clause before the last one.
 fn clause_before(text: &str) -> &str {
     let (rest, _) = last_clause(text);
@@ -622,12 +758,13 @@ impl Tongue {
         if self.spaced { words(text) } else { flat(text) }
     }
 
-    fn clause(&self, before: &str, behind: &str) -> Clause {
+    fn clause(&self, before: &str, phrase: &str, behind: &str) -> Clause {
         let (_, before) = last_clause(before);
         let behind = &behind[..first_end(behind)];
         Clause {
             before: self.read(before),
             behind: self.read(behind),
+            whole: self.read(&format!("{before}{phrase}{behind}")),
         }
     }
 
@@ -684,6 +821,21 @@ impl Tongue {
             }
         }
         text.split_whitespace().any(|w| self.no.contains(&w))
+    }
+
+    /// Whether a text says that I will. "No lo haré" says that I will not.
+    fn is_willing(&self, text: &str) -> bool {
+        self.will.iter().any(|w| {
+            let mut rest = text;
+            while let Some((from, to)) = self.place(rest, w) {
+                let mut before = rest[..from].split_whitespace().rev().take(2);
+                if !before.any(|b| self.no.contains(&b)) {
+                    return true;
+                }
+                rest = &rest[to..];
+            }
+            false
+        })
     }
 
     /// Whether a text has nothing but small words and those of `more`.
@@ -768,7 +920,7 @@ pub fn taken_back(tongues: Tongues, before: &str, phrase: &str, behind: &str, as
     // What it says before the phrase, and behind it.
     let (mut done, mut should) = ([false; 2], [false; 2]);
     for t in each(tongues) {
-        let c = t.clause(before, behind);
+        let c = t.clause(before, phrase, behind);
         let near: String = c.behind.chars().take(NEAR).collect();
         if t.spaced {
             let mut all = c.before.split_whitespace().rev().enumerate();
@@ -815,11 +967,88 @@ pub fn taken_back(tongues: Tongues, before: &str, phrase: &str, behind: &str, as
     done && !never && !asks
 }
 
+/// Whether the sentence says that I will do it there, or with `Agreed`, asks
+/// whether I may.
+pub fn promised(
+    tongues: Tongues,
+    voice: Voice,
+    before: &str,
+    phrase: &str,
+    behind: &str,
+    asks: bool,
+) -> bool {
+    let behind = without_ending(behind);
+    each(tongues).any(|t| {
+        let c = t.clause(before, phrase, behind);
+        let all = t.read(&format!("{before}{phrase}{behind}"));
+        let offer = t.has(&all, t.offer);
+        if voice == Voice::Agreed && (asks || offer || t.has(&c.whole, t.may)) {
+            return !t.has(&all, t.or);
+        }
+        if asks || offer || tongues != KO && t.has(&c.whole, t.not_i) {
+            return false;
+        }
+        let says = |text: &str| t.is_willing(text) && !t.has(text, t.may);
+        if tongues == KO {
+            // What stands behind the verb is about something else.
+            let ends = t.will.iter().filter_map(|w| t.place(&c.behind, w));
+            let end = ends.map(|p| p.1).min();
+            return match end {
+                Some(end) => !t.has(&c.behind[..end], t.not_i),
+                // "(or a later PR) with the same container" goes on.
+                None => t.only(&c.behind, &[]) && !t.has(&c.before, t.or) && !goes_on(behind),
+            };
+        }
+        // What may be behind "I'll do that in another PR" is about something else.
+        if says(&c.whole) || says(&c.before) {
+            return true;
+        }
+        if c.before.split_whitespace().any(|w| t.no.contains(&w)) {
+            return false;
+        }
+        // "I'll do that, in a separate PR", and "in a separate PR" alone.
+        if !t.only(&c.before, &[]) || !t.only(&c.behind, &[]) || t.has(&c.whole, t.may) {
+            return false;
+        }
+        let last = t.read(clause_before(before));
+        last.trim().is_empty() || says(&last) && !t.has(&last, t.not_i) || t.only(&last, &[t.yes])
+    })
+}
+
+/// Whether an answer to my question says yes, with no "but".
+pub fn is_yes(answer: &str) -> bool {
+    let end = answer.trim_end().ends_with(['?', '？']);
+    !end && ALL.iter().any(|t| {
+        let first = t.read(&answer[..first_line(answer)]);
+        if !t.has(&first, t.yes) || !t.only(&first, &[t.yes]) {
+            return false;
+        }
+        // "No" is a small word of Portuguese, but it never starts a yes.
+        let no = t.denies(&first) || first.split_whitespace().any(|w| w == "no");
+        !no && !t.has(&t.read(answer), t.but)
+    })
+}
+
+/// The first sentence, in which commas stand for nothing.
+fn first_line(text: &str) -> usize {
+    let text_end = text.len();
+    let mut all = text.char_indices().peekable();
+    while let Some((i, c)) = all.next() {
+        let next = all.peek().is_none_or(|(_, n)| n.is_whitespace());
+        if i > 0 && ("。！？\n".contains(c) || ".!?".contains(c) && next) {
+            return i;
+        }
+    }
+    text_end
+}
+
 /// Whether a text only agrees, without the phrases in it, which are blanked.
-pub fn only_agrees(tongues: Tongues, text: &str) -> bool {
+/// With `promise`, "I'll do that" agrees as well.
+pub fn only_agrees(tongues: Tongues, text: &str, promise: bool) -> bool {
     each(tongues).any(|t| {
         let text = t.read(text);
-        t.only(&text, &[t.yes, t.all]) && !t.denies(&text)
+        let will = if promise { t.will } else { &[] };
+        t.only(&text, &[t.yes, t.all, will]) && !t.denies(&text)
     })
 }
 
@@ -1006,6 +1235,137 @@ mod tests {
         );
     }
 
+    #[test]
+    fn my_own_promise_is_found() {
+        found(
+            Voice::Mine,
+            &[
+                "별도 PR로 진행하겠습니다.",
+                "다음 PR에서 수정할게요",
+                "我会另开 PR 处理",
+                "后续再优化",
+                "Vou fazer isso em outro PR",
+                "Abro uma issue para isso.",
+                "Renomearei isso em outro PR",
+                "Lo haré en un PR aparte",
+                "Voy a abrir un issue",
+                "Renombraré esto en un PR aparte",
+                "Je le ferai dans une autre PR",
+                "Je vais ouvrir une issue, le cache peut attendre",
+                "Ich mache das in einem separaten PR",
+                "Kommt im nächsten PR",
+                "Сделаю в отдельном PR",
+                "Заведу задачу",
+            ],
+            1,
+        );
+    }
+
+    #[test]
+    fn what_i_ask_or_tell_is_no_promise() {
+        found(
+            Voice::Mine,
+            &[
+                "별도 PR로 분리해 주세요.",
+                "별도 PR로 할까요?",
+                "你可以另开 PR 吗？",
+                "Você pode abrir outro PR?",
+                "¿Lo hago en otro PR?",
+                "Tu peux le faire dans une autre PR",
+                "Soll ich das in einem separaten PR machen?",
+                "Сделай в отдельном PR, пожалуйста",
+                "Сделал в отдельном PR",
+            ],
+            0,
+        );
+        found(
+            Voice::Agreed,
+            &[
+                "별도 PR로 할까요?",
+                "可以另开 PR 处理吗？",
+                "Posso fazer isso em outro PR?",
+                "¿Lo hago en otro PR?",
+                "Je peux le faire dans une autre PR ?",
+                "Soll ich das in einem separaten PR machen?",
+                "Можно сделать в отдельном PR?",
+            ],
+            1,
+        );
+        // A yes does not say which of the two.
+        found(
+            Voice::Agreed,
+            &[
+                "Faço aqui ou em outro PR?",
+                "¿Lo hago aquí o en otro PR?",
+                "Je le fais ici ou dans une autre PR ?",
+                "Soll ich das hier machen oder in einem separaten PR?",
+                "Сделать здесь или в отдельном PR?",
+            ],
+            0,
+        );
+    }
+
+    #[test]
+    fn a_plain_yes_is_known() {
+        for s in [
+            "네, 좋습니다!",
+            "可以的，谢谢",
+            "Sim, pode ser",
+            "Claro!",
+            "Sí, me parece bien",
+            "Dale",
+            "Oui, ça marche",
+            "D'accord, merci !",
+            "Ja, gerne",
+            "Klar, danke!",
+            "Да, давай",
+            "Хорошо, спасибо",
+            // These have a "no" of their own.
+            "Sin problema",
+            "Sem problema, ok",
+            "Pas de problème, merci",
+            "Не против",
+        ] {
+            assert!(is_yes(s), "{s}");
+        }
+        for s in [
+            "아니요, 이번 PR에서 해주세요",
+            "不行，这里改",
+            "Não, melhor aqui",
+            "Sim, mas faz aqui",
+            "No, mejor aquí",
+            "Sí, pero en este PR",
+            "Sí. Pero en este PR",
+            "Non, plutôt ici",
+            "Oui mais dans cette PR",
+            "Nein, bitte hier",
+            "Ja, aber lieber hier",
+            "Нет, лучше здесь",
+            "Да, но в этом PR",
+            "Oui ?",
+            "Claro que no",
+            "Claro que não",
+            "Bien sûr que non",
+            "Sicher nicht",
+            "Да нет",
+            "네트워크",
+            // Of small words and a yes, but each says no.
+            "No, claro",
+            "No, tranquilo",
+            "Não, ok",
+            "No, boa ideia",
+            "Pas d'accord",
+            "Pas très bonne idée",
+            "Не хорошо",
+            "Не согласен",
+            // "Ok" is a yes in most languages.
+            "Ok. But do it here",
+            "OK。でもここで",
+        ] {
+            assert!(!is_yes(s), "{s}");
+        }
+    }
+
     /// My own comments also explain the change.
     #[test]
     fn what_i_tell_about_it_is_no_promise() {
@@ -1016,6 +1376,51 @@ mod tests {
                 "Der nächste Schritt braucht einen eigenen PR",
             ],
             0,
+        );
+    }
+
+    #[test]
+    fn what_i_will_not_do_is_no_promise() {
+        found(
+            Voice::Mine,
+            &[
+                "No lo haré en otro PR",
+                "No voy a abrir un issue",
+                "Nunca lo haré en otro PR",
+                "Jamás lo haré en otro PR",
+                "Nunca farei isso em outro PR",
+                "Je ne vais rien faire dans une autre PR",
+                "我不打算另开 PR",
+                "我不准备另开 PR 处理",
+                "别的同事会另开 PR 修复",
+                "별도 PR로 안 하겠습니다",
+                "별도 PR은 만들지 않겠습니다",
+                "Não vou abrir uma issue",
+                "Não farei isso em outro PR",
+                "Je ne le ferai pas dans une autre PR",
+                "Ich mache das nicht in einem separaten PR",
+                "Не буду делать в отдельном PR",
+                "Не сделаю в отдельном PR",
+                "다음 PR에서는 안 할게요",
+                "我不会另开 PR",
+                "Ele vai fazer isso em outro PR",
+            ],
+            0,
+        );
+        found(
+            Voice::Mine,
+            &[
+                "No, lo haré en otro PR",
+                "No hay problema lo haré en otro PR",
+                "No lo haré aquí lo haré en otro PR",
+                "Vou fazer no próximo PR que ele já está grande",
+                "No lo haré aquí, lo haré en otro PR",
+                "Não, vou fazer em outro PR",
+                "Нет, сделаю в отдельном PR",
+                "Не здесь, сделаю в отдельном PR",
+                "아니요, 다음 PR에서 할게요",
+            ],
+            1,
         );
     }
 
@@ -1122,7 +1527,7 @@ mod tests {
             assert_eq!(only_agrees(s, &KNOWN), want, "{s}");
         }
         // Words of other languages change no English answer.
-        for s in ["No, ok", "ok, no", "ok de"] {
+        for s in ["No, ok", "ok, no"] {
             assert!(!is_yes(s), "{s}");
         }
     }

@@ -6,7 +6,8 @@
 //! comments also explain the change, as in "the next PR uses this", so here the
 //! sentence has to say that something will be done.
 
-use crate::later::{Phrases, only_agrees, only_agrees_here, says, sentences};
+use crate::later::{Phrases, only_agrees, only_agrees_here, says, sentences, without_phrases};
+use crate::tongues;
 
 /// Who wrote a text, and so what a phrase in it means.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -376,16 +377,23 @@ fn in_english(before: &str, phrase: &str, behind: &str) -> bool {
 /// Whether a promise says nothing but "thanks, I'll do that there". Somebody
 /// asked for it then, and that is listed already.
 pub fn only_confirms(text: &str, phrases: &Phrases) -> bool {
+    let (rest, tongues) = without_phrases(text, phrases);
+    let others = tongues::only_agrees(tongues, &rest, true);
     let mut text = text.to_lowercase().replace('\u{2019}', "'");
     for w in CONFIRMS {
         text = text.replace(w, " ");
     }
-    only_agrees(&text, phrases)
+    others || only_agrees(&text, phrases)
 }
 
 /// Whether an answer to my question says yes: in its first sentence, and with
 /// no "but" behind it.
 pub fn is_yes(answer: &str) -> bool {
+    is_yes_here(answer) || !has(&answer.to_lowercase(), &NO_YES) && tongues::is_yes(answer)
+}
+
+/// In English and Japanese.
+fn is_yes_here(answer: &str) -> bool {
     let answer = answer.to_lowercase().replace('\u{2019}', "'");
     let answer = answer.replace("'s", " ");
     let chars: Vec<char> = answer.trim().chars().collect();
@@ -597,11 +605,17 @@ mod tests {
             "ご指摘ありがとうございます！別PRで直します",
             "Thanks, I'll do that in a follow-up PR",
             "Good point, will fix in a separate PR",
+            "Gracias, lo haré en otro PR",
+            "Danke, das mache ich in einem separaten PR",
+            "감사합니다, 다음 PR에서 할게요",
+            "Obrigado, vou fazer em outro PR",
+            "Спасибо, вынесу в отдельный PR",
         ];
         none(all, |s| !only(s));
         let all = [
             "キャッシュは別PRで対応します",
             "I'll fix the cache in a follow-up PR",
+            "Arreglaré la caché en otro PR",
         ];
         none(all, only);
     }
