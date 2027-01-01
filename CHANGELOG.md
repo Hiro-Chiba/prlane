@@ -10,7 +10,7 @@ Notable changes to prlane are recorded here. The format is based on [Keep a Chan
 - `prlane followups` prints the same for scripts and coding agents, from the saved board. `followups done ID` and `followups reopen ID` settle single ones, as `d` does in the list and in the details.
 - In `status --json`, the comments in `followup_comments` have an `id` and a `state`.
 - Follow-ups also have what you promise yourself, such as "I'll do that in a separate PR", or a question about it that got a plain yes. The list says "you" there, and the JSON `mine`.
-- Follow-ups are also found in Korean, Simplified Chinese, Portuguese, Spanish, French, German, and Russian. No native speaker has checked the phrases yet, so corrections are welcome.
+- Follow-ups and your own promises are also found in Korean, Simplified Chinese, Portuguese, Spanish, French, German, and Russian. No native speaker has checked the phrases yet, so corrections are welcome.
 - `prlane conflicts`, and `b` on the board, find branches of yours that will conflict with each other or with their base, before you push them. The local git tries the merges. Your files, index, and branches stay as they are, and GitHub is not asked. `--json` is for coding agents, `HEAD` limits it to the current branch, and `--others` adds the open pull requests of other people for 1 point per 100. It needs git 2.39 or newer.
 
 ### Changed
