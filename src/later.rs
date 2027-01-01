@@ -130,6 +130,69 @@ const ABOUT_ONE: [&str; 6] = [
     "の差分が入",
     "のコミットが入",
 ];
+/// Next to these, a phrase with several meanings asks for nothing.
+const NO_REQUEST: [(&str, &[&str]); 3] = [
+    // "The step that files a ticket", "its number".
+    (
+        "起票",
+        &[
+            "する処理",
+            "する機能",
+            "する画面",
+            "する場合",
+            "するとき",
+            "すると落",
+            "すると失敗",
+            "するとエラー",
+            "される",
+            "処理",
+            "機能",
+            "画面",
+            "者",
+            "番号",
+            "時に",
+            "日",
+            "フロー",
+        ],
+    ),
+    (
+        "次のpr",
+        &["が来", "がマージ", "が出", "を見", "を参照", "を待"],
+    ),
+    // One that runs.
+    (
+        "別タスク",
+        &[
+            "の処理",
+            "の完了",
+            "の実行",
+            "の結果",
+            "の状態",
+            "が終",
+            "が完",
+            "が動",
+            "を待",
+            "から",
+        ],
+    ),
+];
+/// "In an issue", behind one of these, says where to read about it.
+const TOLD: [&str; 8] = [
+    "reported",
+    "described",
+    "mentioned",
+    "discussed",
+    "explained",
+    "raised",
+    "noted",
+    "asked",
+];
+/// "This could create an issue" is about a problem, "we could" is not.
+const THINGS: [&str; 7] = ["this", "that", "it", "which", "these", "those", "they"];
+const PEOPLE: [&str; 5] = ["we", "you", "i", "someone", "somebody"];
+const MAY: [&str; 8] = [
+    "could", "may", "might", "will", "would", "can", "does", "to",
+];
 /// Behind the phrase, one of each in this order says that it is done already.
 const PARTICLES: [&str; 7] = ["にて", "として", "での", "で", "に", "を", "は"];
 const VERBS: [&str; 19] = [
@@ -754,6 +817,8 @@ fn squeeze(s: &str) -> Vec<char> {
 
 /// A phrase in a sentence, and the letters behind it.
 struct Place {
+    /// Without blanks and hyphens.
+    phrase: String,
     from: usize,
     to: usize,
     behind: String,
@@ -792,7 +857,12 @@ fn places(sentence: &[char], phrases: &[String]) -> Vec<Place> {
                 continue;
             }
             let behind = flat[n + p.len()..].iter().take(BEHIND).collect();
-            out.push(Place { from, to, behind });
+            out.push(Place {
+                phrase: p.iter().collect(),
+                from,
+                to,
+                behind,
+            });
         }
     }
     out
@@ -807,7 +877,9 @@ fn hit(sentence: &[char], phrases: &[String]) -> Option<usize> {
     let wanted = |p: &Place| {
         let near = p.from.saturating_sub(BEFORE);
         let before: String = sentence[near..p.from].iter().collect();
-        !(done_or_not_wanted(&p.behind) || ruled_out(&before, asks))
+        !(done_or_not_wanted(&p.behind)
+            || ruled_out(&before, asks)
+            || is_no_request(&p.phrase, &before, &p.behind))
     };
     let places = places(sentence, phrases).into_iter();
     places.filter(wanted).map(|p| p.from).min()
@@ -906,6 +978,42 @@ fn ruled_out(before: &str, asks: bool) -> bool {
         }
     }
     false
+}
+
+/// Whether a phrase with several meanings has one here that asks for nothing.
+fn is_no_request(phrase: &str, before: &str, behind: &str) -> bool {
+    let of_this = NO_REQUEST.iter().find(|(p, _)| *p == phrase);
+    if let Some((_, words)) = of_this {
+        return words.iter().any(|w| behind.starts_with(w));
+    }
+    let before = before.to_lowercase().replace('\u{2019}', "'");
+    let clause = before.rsplit([',', ';', ':', '(', '—', '–']);
+    let clause = clause.into_iter().next().unwrap_or_default();
+    let words: Vec<&str> = clause.split_whitespace().collect();
+    let back = |n: usize| words.iter().rev().nth(n).copied().unwrap_or_default();
+    let starts = |all: &[&str]| words.first().is_some_and(|w| all.contains(w));
+    match phrase {
+        "createanissue" | "creatinganissue" => {
+            let thing = |w| THINGS.contains(&w);
+            let person = back(1).is_empty() || PEOPLE.contains(&back(1));
+            // "Feel free to", but "is going to".
+            let may = match back(0) {
+                "to" => ["going", "likely", "bound", "tends", "seems"].contains(&back(1)),
+                w => MAY.contains(&w) && !person,
+            };
+            thing(back(0)) || may
+        }
+        "inanissue" => words.iter().any(|w| TOLD.contains(w)),
+        // "The error is handled later" tells how it works. "Fine if it is" and
+        // "it can be" do not.
+        "donelater" | "fixedlater" | "handledlater" | "addressedlater" | "changedlater" => {
+            let is = ["is", "are", "was", "were", "gets"];
+            let how = is.contains(&back(0)) && !words.contains(&"if");
+            // "Is this handled later?"
+            how || starts(&is) && words.len() <= 3
+        }
+        _ => false,
+    }
 }
 
 /// Whether a text only says yes, or that something next to it can wait.
@@ -1795,10 +1903,26 @@ pub mod tests {
             "Please create an issue for the rest",
             "Can you create an issue to track it?",
             "Approved, but we should create an issue for the cache",
+            "Maybe create an issue?",
+            "Could create an issue for this.",
+            "I'd create an issue for this",
+            "Feel free to create an issue for it",
+            "Let's capture this in an issue",
+            "Fine if this is fixed later",
+            "Can we get this fixed later?",
+            "OK if done later",
+            "Is it fine to get this fixed later?",
             "起票してもらえますか？",
+            "起票だけお願いします",
+            "起票願います",
+            "起票するといいと思います",
             "別途起票をお願いします",
             "次のPRで直しましょう",
+            "次のPRへ回しましょう",
+            "次のPRがいいと思います",
             "別タスクで対応しましょう",
+            "別タスク化しましょう",
+            "別タスクの方が良さそうです",
         ] {
             assert_eq!(texts(body).len(), 1, "{body}");
         }
@@ -1812,13 +1936,17 @@ pub mod tests {
             // The same words about something else.
             "This could create an issue when two threads write at the same time.",
             "Won't this create an issue on Windows?",
+            "It is likely to create an issue in production.",
             "Calling it twice may create an issue with the cache.",
             "This was reported in an issue by a customer.",
             "The error is handled later, so this is fine.",
             "Is this handled later in the pipeline?",
             "The flag gets changed later by the worker.",
             "エラー時に起票する処理が抜けています",
+            "起票者の名前が出ません",
+            "起票するとエラーになります",
             "次のPRを見てください",
+            "次のPRが来たら消えます",
             "別タスクの処理が終わるまで待つ必要があります",
             "別PRにしないでください",
             "別PRにしなくて大丈夫です",

@@ -831,7 +831,7 @@ pub mod tests {
             "comments": {"nodes": nodes}})
         };
         let d = digest(json!({
-            "body": "Closes #7. Follows https://github.com/example/web/pull/5#discussion_r9",
+            "body": "<!-- such as #8 -->Closes #7. Follows https://github.com/example/web/pull/5#discussion_r9",
             "reviewThreads": {"totalCount": 3, "nodes": [
                 t(vec![c("aki", "This list is read twice."), c("me", "May I do it later? #1"),
                     c("aki", "Yes, a separate PR is fine"), c("me", "Did it in example/web#12"),
