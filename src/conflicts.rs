@@ -111,14 +111,16 @@ pub struct Ask {
 }
 
 impl Ask {
-    /// Takes open pull requests, mine and those of others. The board may not
-    /// know all of mine.
+    /// Takes open pull requests, mine and those of others, as GitHub just told
+    /// them. The board may be old, or not know all of mine.
     pub fn add(&mut self, pulls: Vec<Pull>) {
         for p in pulls {
             let same = |q: &Pull| q.number == p.number && q.repo.eq_ignore_ascii_case(&p.repo);
             if !p.author.is_empty() {
                 self.others.push(p);
-            } else if !self.mine.iter().any(same) {
+            } else if let Some(at) = self.mine.iter().position(same) {
+                self.mine[at] = p;
+            } else {
                 self.mine.push(p);
             }
         }
@@ -1223,15 +1225,15 @@ pub fn check(ask: &Ask) -> Result<Report, Problem> {
         .map(|(i, b)| (bases[*b].commit.clone(), i.commit.clone()))
         .collect();
     let alone = g.merges(&onto)?;
-    // Only those that conflict. Asked for by name or with an open pull request,
-    // that is worth knowing in any case.
+    // Only those that conflict. Asked for by name, that is worth knowing in any
+    // case. One with a pull request may be merged since the board was saved.
     let doubtful: Vec<(&str, &str)> = items
         .iter()
         .zip(&onto)
         .zip(&alone)
         .filter(|((i, _), m)| {
             let conflicts = m.as_ref().is_some_and(|m| !m.files.is_empty());
-            conflicts && i.mine && !i.named && i.side.pr.is_none() && !i.is_base
+            conflicts && i.mine && !i.named && !i.is_base && i.base.is_none()
         })
         .map(|((_, (base, tip)), _)| (base.as_str(), tip.as_str()))
         .collect();
@@ -1242,9 +1244,7 @@ pub fn check(ask: &Ask) -> Result<Report, Problem> {
         let why = match merge {
             None => Why::CannotCompare,
             Some(m) if m.files.is_empty() && m.tree == bases[base].tree => Why::Merged,
-            Some(_) if item.side.pr.is_none() && !item.named && merged.contains(&item.commit) => {
-                Why::Merged
-            }
+            Some(_) if base == 0 && !item.named && merged.contains(&item.commit) => Why::Merged,
             Some(merge) => {
                 found.push(Found { item, base, merge });
                 continue;
@@ -2018,12 +2018,43 @@ pub mod tests {
         // Pushed again, it does conflict.
         let base = "squashed+main: base.txt content";
         let only = vec!["squashed".to_owned()];
+        r.git(&["branch", "-q", "copy", "squashed"]);
         let got = check(&Ask { only, ..r.ask() }).unwrap();
         assert!(short(&got).contains(&base.into()), "{got:?}");
+        r.git(&["branch", "-q", "-D", "copy"]);
         r.git(&["remote", "add", "origin", "https://github.com/example/web"]);
+        // The board was saved before the merge.
         let mine = vec![pull(1, "squashed", &r.git(&["rev-parse", "squashed"]))];
         let got = check(&Ask { mine, ..r.ask() }).unwrap();
-        assert!(short(&got).contains(&base.into()), "{got:?}");
+        assert!(!short(&got).contains(&base.into()), "{got:?}");
+        assert_eq!(left(&got), merged);
+    }
+
+    /// The same branch still has to go to a release.
+    #[test]
+    fn merged_into_one_base_is_not_merged_into_another() {
+        let r = Repo::new("backport");
+        r.git(&["remote", "add", "origin", "https://github.com/example/web"]);
+        r.branch("release", "main", |r| r.write("base.txt", "old\n"));
+        let id = r.git(&["rev-parse", "release"]);
+        r.git(&["update-ref", "refs/remotes/origin/release", &id]);
+        r.git(&["branch", "-q", "-D", "release"]);
+        r.branch("fix", "main", |r| r.write("base.txt", "fix\n"));
+        r.git(&["merge", "-q", "--squash", "fix"]);
+        // Another text, or it would be the same commit.
+        r.commit("fix (#1)");
+        r.write("base.txt", "on\n");
+        r.commit("on");
+        let head = r.git(&["rev-parse", "fix"]);
+        let mut back = pull(2, "fix", &head);
+        back.base = "release".into();
+        let got = check(&Ask {
+            mine: vec![back, pull(1, "fix", &head)],
+            ..r.ask()
+        });
+        let got = got.unwrap();
+        assert_eq!(short(&got), ["fix+origin/release: base.txt content"]);
+        assert_eq!(left(&got), [("fix", Why::Merged)]);
     }
 
     /// As many as are looked at, and one more.
@@ -2218,6 +2249,25 @@ pub mod tests {
                 .iter()
                 .all(|c| c.a.author.is_none() && c.a.pr.is_some())
         );
+        // What is wrong between theirs and the base is up to them.
+        r.write("base.txt", "on\n");
+        r.commit("on");
+        let theirs = check(&Ask {
+            mine: vec![],
+            ..ask.clone()
+        });
+        let theirs = theirs.unwrap();
+        assert_eq!(
+            short(&theirs),
+            ["a+c: base.txt content", "a+main: base.txt content"]
+        );
+        // A name asks for one of mine.
+        let named = check(&Ask {
+            only: vec!["c".into()],
+            ..ask.clone()
+        });
+        assert!(matches!(named, Err(Problem::Unknown(n)) if n == "c"));
+        r.git(&["reset", "-q", "--hard", "HEAD~1"]);
         // Those of others are not compared with each other.
         let mut second = pull(10, "b2", &b);
         second.author = "ken".into();
@@ -2361,11 +2411,15 @@ pub mod tests {
         ] {
             r.git(&["config", name, "echo ran >> \"$PWD/ran\"; false"]);
         }
-        let ran = |name: &str| r.git(&["config", name, "touch ../ran && cat"]);
+        let ran = |name: &str| r.git(&["config", name, "touch \"${GIT_DIR:-.git}/ran\" && cat"]);
         ran("filter.mine.clean");
         ran("filter.mine.smudge");
         r.git(&["config", "merge.renormalize", "true"]);
-        r.git(&["config", "merge.mine.driver", "touch ../ran; true"]);
+        r.git(&[
+            "config",
+            "merge.mine.driver",
+            "touch \"${GIT_DIR:-.git}/ran\"",
+        ]);
         for (name, text) in [("a", "a\n"), ("b", "b\n")] {
             r.branch(name, "main", |r| {
                 r.write("base.txt", text);
@@ -2373,17 +2427,15 @@ pub mod tests {
                 r.write("keep.txt", text);
             });
         }
-        let ran = r.dir.parent().unwrap().join("ran");
-        let _ = fs::remove_file(&ran);
+        // They did run for the commits above.
+        let ran = r.dir.join(".git/ran");
+        fs::remove_file(&ran).unwrap();
         // The usual merge, and the union of the log.
         assert_eq!(
             short(&r.check()),
             ["a+b: base.txt content, keep.txt content"]
         );
         assert!(!ran.exists());
-        for e in fs::read_dir(r.dir.parent().unwrap()).unwrap() {
-            assert_ne!(e.unwrap().file_name(), "ran");
-        }
     }
 
     #[test]
@@ -2524,6 +2576,42 @@ pub mod tests {
         std::mem::forget(part);
         assert_eq!(short(&got), ["a+b: base.txt content"]);
         assert_eq!(left(&got), []);
+    }
+
+    /// The files of a branch are still on the remote. GitHub is not asked for
+    /// them, and nobody says that there is no conflict.
+    #[test]
+    fn missing_files_are_not_fetched() {
+        let r = Repo::new("blobless");
+        r.git(&["config", "uploadpack.allowFilter", "true"]);
+        for name in ["a", "b"] {
+            r.branch(name, "main", |r| r.write("base.txt", name));
+        }
+        let from = format!("file://{}", r.dir.display());
+        let to = r.dir.parent().unwrap().join("part");
+        let part = to.to_str().unwrap();
+        r.git(&["clone", "-q", "--filter=blob:none", &from, part]);
+        let part = Repo {
+            dir: to,
+            scratch: r.scratch.clone(),
+            now: NOW,
+        };
+        for name in ["a", "b"] {
+            part.git(&["branch", "-q", name, &format!("origin/{name}")]);
+        }
+        let missing = || {
+            let args = ["rev-list", "--objects", "--all", "--missing=print"];
+            let all = part.git(&args);
+            all.lines().filter(|l| l.starts_with('?')).count()
+        };
+        let before = missing();
+        assert_eq!(before, 2);
+        let got = part.check();
+        assert_eq!(missing(), before);
+        std::mem::forget(part);
+        assert_eq!(short(&got), Vec::<String>::new());
+        let cannot = ["a", "b"].map(|n| (n, Why::CannotCompare));
+        assert_eq!(left(&got), cannot);
     }
 
     /// Its base is on another remote, or nowhere here.
@@ -2720,7 +2808,8 @@ pub mod tests {
         let numbers = |v: &[Pull]| v.iter().map(|p| p.number).collect::<Vec<_>>();
         assert_eq!(numbers(&ask.mine), [1, 2]);
         assert_eq!(numbers(&ask.others), [3]);
-        assert_eq!(ask.mine[0].branch, "a");
+        // The board can be days old.
+        assert_eq!(ask.mine[0].branch, "newer");
     }
 
     /// Random repositories, against a merge as people do it.
@@ -2828,10 +2917,19 @@ pub mod tests {
                 r.git(&["clean", "-qfdx"]);
                 None
             };
+            let same = |a: &str, b: &str| {
+                r.git(&["rev-parse", &format!("{a}^{{tree}}")])
+                    == r.git(&["rev-parse", &format!("{b}^{{tree}}")])
+            };
             let names: Vec<&str> = ["b1", "b2", "b3", "b4"]
                 .into_iter()
                 .filter(|n| !gone.contains(&(*n).to_owned()))
                 .collect();
+            // Left out only when some state of main had all of it.
+            for name in &gone {
+                let had = |at: &str| merge(at, name).is_some_and(|m| same(&m, at));
+                assert!(had("main") || had("main~1"), "{seed} {name}: {got:?}");
+            }
             for (i, a) in names.iter().enumerate() {
                 let says = |what: String| got.iter().any(|g| g.starts_with(&what));
                 let Some(with_a) = merge("main", a) else {

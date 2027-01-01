@@ -251,7 +251,7 @@ pub fn lines(r: &Report, l: &Labels, now: Ts, ascii: bool) -> Vec<(Tone, String)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::FetchError;
+    use crate::client::{FetchError, Warning};
     use crate::conflicts::tests::Repo;
     use crate::ui_labels::{ALL, choose};
     use serde_json::{Value, json};
@@ -399,7 +399,7 @@ mod tests {
         }
     }
 
-    struct Pages(Vec<Value>, Vec<Value>);
+    struct Pages(Vec<Value>, Vec<Value>, Option<Warning>);
 
     impl Transport for Pages {
         fn send<T: serde::de::DeserializeOwned>(
@@ -412,7 +412,7 @@ mod tests {
             let data = serde_json::from_value(self.0.remove(0)).unwrap();
             Ok(Reply {
                 data,
-                warning: None,
+                warning: self.2.take(),
             })
         }
     }
@@ -440,7 +440,11 @@ mod tests {
             let repos: Vec<String> = repos.iter().map(|r| (*r).to_owned()).collect();
             others(net, &repos, en())
         };
-        let mut net = Pages(vec![page(&[1, 2, 3], true), page(&[5], false)], vec![]);
+        let mut net = Pages(
+            vec![page(&[1, 2, 3], true), page(&[5], false)],
+            vec![],
+            None,
+        );
         let (all, asked) = ask(&mut net, &["o/r"]).unwrap();
         let who: Vec<_> = all.iter().map(|p| (p.number, p.author.as_str())).collect();
         assert_eq!(who, [(1, ""), (2, "aki"), (3, "ghost"), (5, "aki")]);
@@ -450,19 +454,21 @@ mod tests {
         // Exactly three pages are all, and with a fourth it says so.
         for (last, complete) in [(false, true), (true, false)] {
             let pages = [(1, true), (2, true), (3, last), (4, false)];
-            let mut net = Pages(pages.map(|(n, more)| page(&[n], more)).into(), vec![]);
+            let mut net = Pages(pages.map(|(n, more)| page(&[n], more)).into(), vec![], None);
             let (all, asked) = ask(&mut net, &["o/r"]).unwrap();
             assert_eq!((all.len(), asked.points, net.0.len()), (3, 3, 1));
             assert_eq!(asked.repositories[0].complete, complete);
         }
         // A fork and where it is from, but not every fork of the team.
-        let mut net = Pages((1..=4).map(|n| page(&[n], false)).collect(), vec![]);
+        let mut net = Pages((1..=4).map(|n| page(&[n], false)).collect(), vec![], None);
         let (all, asked) = ask(&mut net, &["a/r", "b/r", "c/r", "d/r"]).unwrap();
         let repos: Vec<_> = all.iter().map(|p| p.repo.as_str()).collect();
         assert_eq!((repos, asked.points), (vec!["a/r", "b/r", "c/r"], 3));
         // Not there for this account. Silence would read as "no conflicts".
+        let mut net = Pages(vec![page(&[1], false)], vec![], Some(Warning::Sso));
+        assert!(ask(&mut net, &["a/r"]).is_err(), "some may be hidden");
         let none = json!({"viewer": {"login": "me"}, "repository": null, "rateLimit": null});
-        let mut net = Pages(vec![page(&[1], false), none], vec![]);
+        let mut net = Pages(vec![page(&[1], false), none], vec![], None);
         let e = ask(&mut net, &["a/r", "b/r"]).unwrap_err();
         assert!(e.contains("b/r"), "{e}");
     }
